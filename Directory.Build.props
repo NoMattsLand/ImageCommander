@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- This repository uses SHA-256 git object hashes, which SourceLink does not support yet. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

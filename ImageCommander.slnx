@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ImageCommander.Logic/ImageCommander.Logic.csproj" />
+    <Project Path="src/ImageCommander.UI/ImageCommander.UI.csproj" />
+  </Folder>
+</Solution>
