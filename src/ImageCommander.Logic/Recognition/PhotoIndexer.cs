@@ -1,3 +1,4 @@
+using ImageCommander.Logic.Infrastructure;
 using ImageCommander.Logic.Import;
 
 namespace ImageCommander.Logic.Recognition;
@@ -37,13 +38,7 @@ public static class PhotoIndexer
         List<FileInfo> files;
         try
         {
-            files = new DirectoryInfo(root)
-                .EnumerateFiles("*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-                })
+            files = ArchiveLayout.EnumerateFiles(root)
                 .Where(f => MediaFiles.IsMedia(f.Name, includeVideos))
                 .ToList();
         }

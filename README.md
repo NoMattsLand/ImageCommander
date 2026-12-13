@@ -5,7 +5,8 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 - **Synch** copies new pictures from Android phones into year folders as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
 - **Ausrichtung** finds pictures stored sideways and turns them upright.
-- **Bilder ansehen** makes the archive searchable by place, time and person, shown as a list or as picture tiles, with preview and video playback.
+- **Bilder ansehen** makes the archive searchable by place, time and person, shown as a list or as picture tiles, with preview and video playback,
+  and collects pictures in **albums** that can be copied into their own folders.
 - **Personen** finds the faces in the pictures, groups them, and lets you name people to search by person.
 - **Einstellungen** hides every picture showing chosen people.
 
@@ -75,6 +76,28 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
   scrolling does not queue up pictures no longer on screen; the last ~200 MB of decoded pictures stay in memory.
 - **Preview**: pictures are shown upright (EXIF orientation); videos play in place with an embedded VLC
   (play/pause, seek, mute). **Karte** opens the position in OpenStreetMap.
+- **Several pictures**: Ctrl-click adds or removes a picture, Shift-click marks a range (in all three views).
+
+### Alben
+
+An album is a named list of pictures; the pictures stay where they are in the archive.
+
+- **Neu** (above the album list) creates an album. Add pictures by dragging them onto the album in the list (all marked
+  pictures go), or with a right click: **Zu Album hinzufügen**, or **Neues Album mit Auswahl…**.
+- Click an album to see its pictures (combinable with place, time and person); right click on pictures there:
+  **Aus Album entfernen**. Right click on an album: **Umbenennen…**, **Löschen…** (the pictures stay; the album folder
+  only goes to the recycle bin if you say so), **Ordner erstellen / aktualisieren**, **Ordner öffnen**.
+- **Ordner aktualisieren** creates `<archive>\Alben\<album name>` (e.g. `E:\AltPc\___bilder\Camera\Alben\Urlaub`) and
+  copies the album's pictures into it; with no album selected it does this for all albums. Later runs copy only new
+  pictures and pictures changed since (e.g. turned in Ausrichtung). Two pictures with the same file name are saved as
+  `name.jpg` and `name (1).jpg`. Files in the folder that do not (or no longer) belong to the album are listed in a
+  warning and only moved to the **recycle bin** if you agree; otherwise they stay and the rest is updated anyway.
+- **Ordner automatisch aktualisieren**: every change to an album (adding, removing, renaming) is copied to its folder
+  right away, and all album folders are checked once when the app starts. Removing still asks first.
+- Renaming an album renames its folder. Characters Windows does not allow in folder names become `_`.
+- The `Alben` folder is skipped by Fotos analysieren, Duplikate and Ausrichtung, so the copies do not show up twice.
+- Albums are stored per archive in `_photo-index.db` (by the picture's path); a picture that is gone from the archive
+  stays in the album and is reported as missing when the folder is updated.
 
 ## Personen
 
@@ -91,7 +114,12 @@ Everything runs on this PC; no picture leaves it.
 - **Naming**: pick an unnamed group, type a name, **Benennen**. All faces of a group start selected; click a wrong
   face to deselect it (it is dimmed with a red border). Only the selected faces get the name; the deselected ones leave
   the group, go to **Unbekannt** and are not suggested for that person again. **Unbekannt** (top of the group list)
-  holds every unnamed face that is in no group; select faces there and name them by hand. A name that already
+  holds every unnamed face that is in no group; select faces there and name them by hand, or drag them onto a name
+  in the person list (Ctrl/Shift-click to mark several, then drag one of them: all marked faces go).
+- **Pages**: a person, group or Unbekannt with more than 600 faces is shown 600 at a time (**Zurück** / **Weiter**).
+- **Person list**: each person shows their best confirmed face, round (groups show theirs square).
+- **Picture**: next to the faces, the picture of the first face (or the one clicked last) is shown with the face
+  marked in yellow; **Öffnen** / **Im Explorer** open it. A name that already
   exists joins both; that is how several groups of the same person become one. Faces of new pictures that look like a named person are suggested
   for that person (blue border, "zu prüfen") until you **Bestätigen** them. **Nicht diese Person** removes a face
   and keeps it from being suggested for that person again; **Ignorieren** hides the selected faces (strangers, misdetections). For a person, click faces (Ctrl or Shift
@@ -119,7 +147,8 @@ Duplikate shows only file names and is not affected.
 | `geonames\` | `%AppData%\ImageCommander\` | downloaded GeoNames place data |
 | `models\` | `%AppData%\ImageCommander\` | downloaded face models (YuNet, SFace) |
 | `_crc-index.json` | archive root | CRC per file and duplicate groups |
-| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people |
+| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people; albums |
+| `Alben\<album>\` | archive root | copies of the album pictures (only after **Ordner aktualisieren** or with automatic update) |
 
 ## Structure
 
@@ -148,6 +177,7 @@ src/
       PhotoIndex.cs                _photo-index.db (SQLite): storage and search
       PhotoIndexer.cs              brings the index up to date with the archive
       PhotoIndex.Faces.cs          faces, groups and people in _photo-index.db
+      PhotoIndex.Albums.cs         albums and their pictures in _photo-index.db
       Faces/
         FaceModels.cs              model download and check
         BgrImage.cs                picture decoding (WIC), orientation, scaling
@@ -157,15 +187,20 @@ src/
         FaceAnalyzer.cs            detection + fingerprint + thumbnail for one picture
         FaceIndexer.cs             scans new pictures in parallel
         FaceClusterer.cs           groups similar faces, suggests named people
+    Albums/
+      AlbumFolderSync.cs           copies an album into Alben\<name>, finds files that do not belong; recycle bin
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
+      ArchiveLayout.cs             archive files without the Alben folder
   ImageCommander.UI/               WPF app (MVVM without framework)
     MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Bilder ansehen, Personen, Einstellungen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch
       DuplicatesViewModel.cs       Duplikate tab
-      RecognitionViewModel.cs      Bilder ansehen tab: analysis, search, lists, view options, tiles, preview
+      RecognitionViewModel.cs      Bilder ansehen tab: analysis, search, lists, view options, tiles, preview, marking
+      RecognitionViewModel.Albums.cs  albums in Bilder ansehen: list, filter, adding, folders
+      TextPrompt.cs                small dialog asking for a name
       ThumbnailLoader.cs           background picture decoding with memory cache
       PeopleViewModel.cs           Personen tab: face search, groups, naming
       SettingsViewModel.cs         Einstellungen tab: hidden people

@@ -1,3 +1,4 @@
+using ImageCommander.Logic.Infrastructure;
 using ImageCommander.Logic.Import;
 
 namespace ImageCommander.Logic.Duplicates;
@@ -36,13 +37,7 @@ public static class DuplicateScanner
         List<FileInfo> files;
         try
         {
-            files = new DirectoryInfo(index.Root)
-                .EnumerateFiles("*", new EnumerationOptions
-                {
-                    RecurseSubdirectories = true,
-                    IgnoreInaccessible = true,
-                    AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-                })
+            files = ArchiveLayout.EnumerateFiles(index.Root)
                 .Where(f => MediaFiles.IsMedia(f.Name, includeVideos))
                 .ToList();
         }

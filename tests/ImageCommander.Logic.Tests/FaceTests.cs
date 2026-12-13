@@ -300,9 +300,17 @@ public sealed class FaceTests : IDisposable
         Assert.Equal(0, FaceClusterer.SuggestPersons(index)); // not suggested for Julia again
         Assert.Contains((wrong, julia), index.Rejections());
 
-        // named by hand later
-        index.NameFaces([wrong], "Tom");
+        // pages of the unknown faces
+        Assert.Equal(2, index.UnknownFaces(limit: 1).Concat(index.UnknownFaces(limit: 1, offset: 1)).Select(f => f.Id).Distinct().Count());
+        Assert.Empty(index.UnknownFaces(limit: 1, offset: 2));
+        Assert.True(index.UnknownFaces()[0].W > 0); // the face box comes along for the picture view
+
+        // dragged onto Julia's name later
+        Assert.True(index.AssignFaces([wrong], julia));
         Assert.Equal(1, index.UnknownFaceCount());
+        Assert.Equal(3, index.Persons().Single().Faces);
+        Assert.NotNull(index.Persons().Single().Thumbnail); // shown in the person list
+        Assert.False(index.AssignFaces([wrong], 999));
     }
 
     [Fact]

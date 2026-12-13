@@ -14,7 +14,8 @@ public sealed record PhotoRecord(
     GeoPlace? Place);
 
 public sealed record PhotoQuery(string? PlaceText = null, DateTime? From = null, DateTime? To = null,
-    bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null, bool OldestFirst = false);
+    bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null, bool OldestFirst = false,
+    long? AlbumId = null);
 
 public sealed record PhotoHit(
     string RelativePath,
@@ -79,6 +80,7 @@ public sealed partial class PhotoIndex
         CreateFaceTables(c);
         if (!HasColumn(c, "persons", "hidden"))
             Execute(c, "ALTER TABLE persons ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"); // pictures not shown in the app
+        CreateAlbumTables(c);
     }
 
     private static bool HasColumn(SqliteConnection c, string table, string column)
@@ -269,6 +271,11 @@ public sealed partial class PhotoIndex
         {
             where.Add("EXISTS (SELECT 1 FROM faces f WHERE f.crc = photos.crc AND f.size = photos.size AND f.person_id = $person)");
             cmd.Parameters.AddWithValue("$person", person);
+        }
+        if (query.AlbumId is { } album)
+        {
+            where.Add("EXISTS (SELECT 1 FROM album_photos ap WHERE ap.path = photos.path AND ap.album_id = $album)");
+            cmd.Parameters.AddWithValue("$album", album);
         }
         where.Add(NotHidden("photos"));
 

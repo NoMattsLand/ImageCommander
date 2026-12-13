@@ -13,11 +13,14 @@ public sealed record FaceScan(string Crc, long Size, IReadOnlyList<FaceResult> F
 public sealed record FaceVector(long Id, long? PersonId, bool Confirmed, float[] Embedding);
 
 /// <summary><paramref name="Hidden"/>: pictures showing this person are not shown anywhere in the app.</summary>
-public sealed record PersonInfo(long Id, string Name, int Photos, int Faces, int Unconfirmed, bool Hidden = false);
+/// <param name="Thumbnail">Their best confirmed face (else their best face), for the person list.</param>
+public sealed record PersonInfo(long Id, string Name, int Photos, int Faces, int Unconfirmed, bool Hidden = false, byte[]? Thumbnail = null);
 
 public sealed record FaceGroupInfo(long Cluster, int Faces, byte[]? Thumbnail);
 
-public sealed record FaceItem(long Id, byte[]? Thumbnail, bool Confirmed, float Score, string? RelativePath, DateTime? Taken);
+/// <summary>A face for the app; <paramref name="X"/>…<paramref name="H"/>: its box in the upright picture (0–1).</summary>
+public sealed record FaceItem(long Id, byte[]? Thumbnail, bool Confirmed, float Score, string? RelativePath, DateTime? Taken,
+    float X = 0, float Y = 0, float W = 0, float H = 0);
 
 public sealed record FaceStats(int ScannedPictures, int Faces, int WithPerson, int Persons, int Ignored);
 
@@ -352,6 +355,20 @@ public sealed partial class PhotoIndex
             using var r = cmd.ExecuteReader();
             while (r.Read()) photos[r.GetInt64(0)] = r.GetInt32(1);
         }
+        var thumbs = new Dictionary<long, byte[]>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = $"""
+                SELECT person_id, thumb FROM (
+                    SELECT f.person_id, f.thumb,
+                           ROW_NUMBER() OVER (PARTITION BY f.person_id ORDER BY f.confirmed DESC, f.score DESC, f.id) AS n
+                    FROM faces f
+                    WHERE f.person_id IS NOT NULL AND f.ignored = 0 AND f.thumb IS NOT NULL AND {InArchive} {visible})
+                WHERE n = 1
+                """;
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) thumbs[r.GetInt64(0)] = (byte[])r.GetValue(1);
+        }
 
         var list = new List<PersonInfo>();
         using (var cmd = c.CreateCommand())
@@ -362,7 +379,7 @@ public sealed partial class PhotoIndex
             {
                 long id = r.GetInt64(0);
                 var (n, open) = faces.GetValueOrDefault(id);
-                list.Add(new PersonInfo(id, r.GetString(1), photos.GetValueOrDefault(id), n, open, r.GetInt32(2) != 0));
+                list.Add(new PersonInfo(id, r.GetString(1), photos.GetValueOrDefault(id), n, open, r.GetInt32(2) != 0, thumbs.GetValueOrDefault(id)));
             }
         }
         return list;
@@ -390,11 +407,11 @@ public sealed partial class PhotoIndex
     }
 
     /// <summary>Faces of a person: suggestions still to check first, then newest first.</summary>
-    public List<FaceItem> FacesOfPerson(long personId, int limit = 1000) =>
-        ReadFaces("f.person_id = $key", personId, "f.confirmed, taken DESC", limit);
+    public List<FaceItem> FacesOfPerson(long personId, int limit = 1000, int offset = 0) =>
+        ReadFaces("f.person_id = $key", personId, "f.confirmed, taken DESC, f.id", limit, offset);
 
-    public List<FaceItem> FacesOfGroup(long cluster, int limit = 1000) =>
-        ReadFaces("f.cluster = $key AND f.person_id IS NULL", cluster, "f.score DESC", limit);
+    public List<FaceItem> FacesOfGroup(long cluster, int limit = 1000, int offset = 0) =>
+        ReadFaces("f.cluster = $key AND f.person_id IS NULL", cluster, "f.score DESC, f.id", limit, offset);
 
     /// <summary>Groups listed by <see cref="FaceGroups"/> (two faces or more).</summary>
     private static string ListedGroups => $"""
@@ -407,7 +424,7 @@ public sealed partial class PhotoIndex
     private static string UnknownFilter => $"f.person_id IS NULL AND (f.cluster IS NULL OR f.cluster NOT IN ({ListedGroups}))";
 
     /// <summary>"Unbekannt": unnamed faces in no listed group (alone, or taken out of a group when it was named), newest first.</summary>
-    public List<FaceItem> UnknownFaces(int limit = 1000) => ReadFaces(UnknownFilter, 0, "taken DESC", limit);
+    public List<FaceItem> UnknownFaces(int limit = 1000, int offset = 0) => ReadFaces(UnknownFilter, 0, "taken DESC, f.id", limit, offset);
 
     public int UnknownFaceCount()
     {
@@ -417,25 +434,27 @@ public sealed partial class PhotoIndex
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
-    private List<FaceItem> ReadFaces(string filter, long key, string order, int limit)
+    private List<FaceItem> ReadFaces(string filter, long key, string order, int limit, int offset = 0)
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = $"""
-            SELECT f.id, f.thumb, f.confirmed, f.score, ph.path, ph.taken
+            SELECT f.id, f.thumb, f.confirmed, f.score, ph.path, ph.taken, f.x, f.y, f.w, f.h
             FROM faces f
             JOIN photos ph ON ph.path = (SELECT p2.path FROM photos p2 WHERE p2.crc = f.crc AND p2.size = f.size LIMIT 1)
             WHERE {filter} AND f.ignored = 0 AND {NotHidden("f")}
-            ORDER BY {order} LIMIT $limit
+            ORDER BY {order} LIMIT $limit OFFSET $offset
             """;
         cmd.Parameters.AddWithValue("$key", key);
         cmd.Parameters.AddWithValue("$limit", limit);
+        cmd.Parameters.AddWithValue("$offset", Math.Max(0, offset));
         var list = new List<FaceItem>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
             list.Add(new FaceItem(r.GetInt64(0), r.IsDBNull(1) ? null : (byte[])r[1], r.GetInt32(2) != 0, r.GetFloat(3),
-                r.GetString(4), DateTime.ParseExact(r.GetString(5), TimeFormat, CultureInfo.InvariantCulture)));
+                r.GetString(4), DateTime.ParseExact(r.GetString(5), TimeFormat, CultureInfo.InvariantCulture),
+                r.GetFloat(6), r.GetFloat(7), r.GetFloat(8), r.GetFloat(9)));
         }
         return list;
     }
@@ -498,6 +517,22 @@ public sealed partial class PhotoIndex
         }
         tx.Commit();
         return person;
+    }
+
+    /// <summary>Gives the faces to an existing person (drag and drop onto a name). Returns false if the person is gone.</summary>
+    public bool AssignFaces(IReadOnlyCollection<long> faceIds, long personId)
+    {
+        string? name;
+        using (var c = Open())
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT name FROM persons WHERE id = $id";
+            cmd.Parameters.AddWithValue("$id", personId);
+            name = cmd.ExecuteScalar() as string;
+        }
+        if (name == null) return false;
+        NameFaces(faceIds, name);
+        return true;
     }
 
     /// <summary>Names every face of an unnamed group.</summary>

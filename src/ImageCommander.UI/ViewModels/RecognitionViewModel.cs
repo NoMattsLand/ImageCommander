@@ -82,7 +82,7 @@ public sealed class FilterItem(string label, string count, Action apply, Func<bo
     public bool IsActive => isActive();
 }
 
-public sealed class RecognitionViewModel : ObservableObject
+public sealed partial class RecognitionViewModel : ObservableObject
 {
     private const int ResultLimit = 5000;
 
@@ -104,7 +104,7 @@ public sealed class RecognitionViewModel : ObservableObject
         SearchCommand = new RelayCommand(() => _ = SearchAsync());
         ResetCommand = new RelayCommand(() =>
         {
-            _placeText = ""; _from = null; _to = null; _onlyWithLocation = false; _personId = null;
+            _placeText = ""; _from = null; _to = null; _onlyWithLocation = false; _personId = null; _albumId = null;
             OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To)); OnPropertyChanged(nameof(OnlyWithLocation));
             SyncSelection();
             _ = SearchAsync();
@@ -116,6 +116,7 @@ public sealed class RecognitionViewModel : ObservableObject
         SelectHitCommand = new RelayCommand<PhotoHitViewModel>(h => { if (h != null) Selected = h; });
         ShowInExplorerCommand = new RelayCommand(() => Explorer($"/select,\"{Selected?.FullPath}\""), () => Selected != null);
         OpenMapCommand = new RelayCommand(OpenMap, () => Selected?.HasLocation == true);
+        InitAlbums();
     }
 
     public ICommand IndexCommand { get; }
@@ -215,6 +216,7 @@ public sealed class RecognitionViewModel : ObservableObject
         OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To));
         _personId = personId;
         _personName = name;
+        _albumId = null;
         SyncSelection();
         _ = SearchAsync();
     }
@@ -241,6 +243,11 @@ public sealed class RecognitionViewModel : ObservableObject
         if (!ReferenceEquals(place, _selectedPlace)) { _selectedPlace = place; OnPropertyChanged(nameof(SelectedPlace)); }
         var person = Persons.FirstOrDefault(i => i.IsActive);
         if (!ReferenceEquals(person, _selectedPerson)) { _selectedPerson = person; OnPropertyChanged(nameof(SelectedPerson)); }
+        var album = Albums.FirstOrDefault(i => i.IsActive);
+        if (!ReferenceEquals(album, _selectedAlbum)) { _selectedAlbum = album; OnPropertyChanged(nameof(SelectedAlbum)); }
+        OnPropertyChanged(nameof(IsAlbumFilterActive));
+        OnPropertyChanged(nameof(RemoveFromAlbumHeader));
+        OnPropertyChanged(nameof(SyncAlbumsText));
     }
 
     private bool _onlyWithLocation;
@@ -250,19 +257,78 @@ public sealed class RecognitionViewModel : ObservableObject
     public string ResultText { get => _resultText; private set => Set(ref _resultText, value); }
 
     private PhotoHitViewModel? _selected;
+    private PhotoHitViewModel? _anchor; // start of a Shift-click range
+    /// <summary>The picture in the preview. Setting it marks only this picture; Ctrl/Shift-clicks
+    /// (<see cref="ClickHit"/>) mark several, which then go together into an album or a drag.</summary>
     public PhotoHitViewModel? Selected
     {
         get => _selected;
-        set
-        {
-            var old = _selected;
-            if (!Set(ref _selected, value)) return;
-            if (old != null) old.IsSelected = false;
-            if (value != null) value.IsSelected = true;
-            CommandManager.InvalidateRequerySuggested();
-            _ = LoadPreviewAsync(ShowPreview ? value : null);
-        }
+        set { _anchor = value; Select(value, keepMarks: false); }
     }
+
+    private void Select(PhotoHitViewModel? value, bool keepMarks)
+    {
+        if (!keepMarks)
+            foreach (var h in Results)
+                if (h.IsSelected && !ReferenceEquals(h, value)) h.IsSelected = false;
+        if (value != null) value.IsSelected = true;
+        if (ReferenceEquals(_selected, value))
+        {
+            OnPropertyChanged(nameof(Selected)); // the marks may have changed: the window updates the list views
+            return;
+        }
+        _selected = value;
+        OnPropertyChanged(nameof(Selected));
+        CommandManager.InvalidateRequerySuggested();
+        _ = LoadPreviewAsync(ShowPreview ? value : null);
+    }
+
+    /// <summary>A click on a picture: alone selects it, Ctrl adds or removes it, Shift marks the range from the last click.</summary>
+    public void ClickHit(PhotoHitViewModel hit, ModifierKeys modifiers)
+    {
+        if (modifiers.HasFlag(ModifierKeys.Shift) && _anchor != null && Results.IndexOf(_anchor) is >= 0 and var from)
+        {
+            int to = Results.IndexOf(hit);
+            if (to < 0) return;
+            if (!modifiers.HasFlag(ModifierKeys.Control))
+                foreach (var h in Results) h.IsSelected = false;
+            for (int i = Math.Min(from, to); i <= Math.Max(from, to); i++) Results[i].IsSelected = true;
+            Select(hit, keepMarks: true);
+        }
+        else if (modifiers.HasFlag(ModifierKeys.Control))
+        {
+            _anchor = hit;
+            if (hit.IsSelected && Results.Any(h => h.IsSelected && !ReferenceEquals(h, hit)))
+            {
+                hit.IsSelected = false;
+                Select(ReferenceEquals(_selected, hit) ? Results.LastOrDefault(h => h.IsSelected) : _selected, keepMarks: true);
+            }
+            else Select(hit, keepMarks: true);
+        }
+        else Selected = hit;
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>Marks exactly these pictures (the selection of a list view); <paramref name="primary"/> is previewed.</summary>
+    public void SetMarked(IReadOnlyCollection<PhotoHitViewModel> marked, PhotoHitViewModel? primary)
+    {
+        var set = marked.ToHashSet();
+        foreach (var h in Results) h.IsSelected = set.Contains(h);
+        if (primary != null && !set.Contains(primary)) primary = null;
+        _anchor = primary ?? marked.LastOrDefault();
+        Select(primary ?? marked.LastOrDefault(), keepMarks: true);
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>The marked pictures, in list order; the selected one if none is marked.</summary>
+    public List<PhotoHitViewModel> MarkedHits()
+    {
+        var list = Results.Where(h => h.IsSelected).ToList();
+        if (list.Count == 0 && Selected != null) list.Add(Selected);
+        return list;
+    }
+
+    public int MarkedCount => Results.Count(h => h.IsSelected);
 
     // ---- view options (saved in settings.json) ----------------------------------------------
 
@@ -441,13 +507,18 @@ public sealed class RecognitionViewModel : ObservableObject
         if (IsGeoAvailable) _ = GetGeocoderAsync();
         if (!File.Exists(DatabasePath))
         {
-            Results.Clear(); Years.Clear(); Places.Clear(); Persons.Clear();
+            Results.Clear(); Years.Clear(); Places.Clear(); Persons.Clear(); FillAlbums([]);
             Stats = "";
             ResultText = "";
             return;
         }
         await RefreshListsAsync();
         await SearchAsync();
+        if (!_albumsCheckedOnStart && AutoSyncAlbums)
+        {
+            _albumsCheckedOnStart = true; // pictures may have been turned or replaced since the last run
+            _ = SyncAllAlbumsAsync();
+        }
     }
 
     private void UpdateGeoStatus(GeoNamesGeocoder? geo)
@@ -481,10 +552,10 @@ public sealed class RecognitionViewModel : ObservableObject
         if (!File.Exists(db)) return;
         try
         {
-            var (stats, years, places, persons) = await Task.Run(() =>
+            var (stats, years, places, persons, albums) = await Task.Run(() =>
             {
                 var index = new PhotoIndex(db);
-                return (index.Stats(), index.Years(), index.Places(300), index.Persons());
+                return (index.Stats(), index.Years(), index.Places(300), index.Persons(), index.Albums());
             });
 
             Stats = $"{stats.Photos:N0} Bilder im Index  ·  {stats.WithLocation:N0} mit GPS ({stats.WithPlace:N0} mit Ort)  ·  " +
@@ -531,7 +602,10 @@ public sealed class RecognitionViewModel : ObservableObject
             if (_personId is { } current && persons.FirstOrDefault(p => p.Id == current) is { } still) _personName = still.Name;
             else _personId = null; // deleted or merged
 
+            FillAlbums(albums);
+
             _selectedYear = _selectedPlace = _selectedPerson = null;
+            _selectedAlbum = null;
             SyncSelection();
         }
         catch (Exception ex)
@@ -548,7 +622,8 @@ public sealed class RecognitionViewModel : ObservableObject
         _ = SearchAsync();
     }
 
-    private string ScopeText => (_personId != null ? $"mit {_personName} " : "") + DateScopeText;
+    private string ScopeText => (_albumId != null ? $"im Album „{_albumName}“ " : "")
+        + (_personId != null ? $"mit {_personName} " : "") + DateScopeText;
 
     private string DateScopeText => (From, To) switch
     {
@@ -569,7 +644,7 @@ public sealed class RecognitionViewModel : ObservableObject
         }
 
         var root = _main.DestinationRoot;
-        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId, _main.Viewer.OldestFirst);
+        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId, _main.Viewer.OldestFirst, _albumId);
         try
         {
             var (hits, total) = await Task.Run(() => new PhotoIndex(db).Search(query));

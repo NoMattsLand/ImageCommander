@@ -29,6 +29,8 @@ public sealed class AppSettings
     public bool IncludeWhatsAppSent { get; set; }
     public List<KnownPhone> Phones { get; set; } = new();
     public ViewerSettings Viewer { get; set; } = new();
+    /// <summary>Album folders are updated as soon as an album changes.</summary>
+    public bool AlbumsAutoSync { get; set; }
 }
 
 public static class AppPaths

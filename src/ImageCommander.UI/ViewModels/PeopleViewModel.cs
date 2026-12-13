@@ -14,8 +14,10 @@ using ImageCommander.Logic.Recognition.Faces;
 namespace ImageCommander.UI.ViewModels;
 
 /// <summary>An entry of the people or the group list on the left of the Personen tab.</summary>
-public sealed class PeopleEntry(bool isPerson, long id, string name, string count, string? note, ImageSource? thumbnail)
+/// <param name="faceCount">Faces to page through when it is shown.</param>
+public sealed class PeopleEntry(bool isPerson, long id, string name, string count, string? note, ImageSource? thumbnail, int faceCount = 0)
 {
+    public int FaceCount { get; } = faceCount;
     public bool IsPerson { get; } = isPerson;
     public long Id { get; } = id;
     public string Name { get; } = name;
@@ -31,12 +33,18 @@ public sealed class PeopleEntry(bool isPerson, long id, string name, string coun
 public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, bool pickMode = false) : ObservableObject
 {
     public bool PickMode { get; } = pickMode;
-    public long Id => face.Id;
+    public long Id => Face.Id;
+    public FaceItem Face { get; } = face;
     public ImageSource? Thumbnail { get; } = PeopleViewModel.ToImage(face.Thumbnail);
     /// <summary>Suggested for the shown person by similarity, not yet confirmed (faces of unnamed groups never are).</summary>
-    public bool IsSuggestion => ofPerson && !face.Confirmed;
+    public bool IsSuggestion { get; } = ofPerson && !face.Confirmed;
     public string? FullPath { get; } = face.RelativePath is { } p ? Path.Combine(root, p) : null;
-    public string ToolTip => $"{face.Taken:dd.MM.yyyy}  ·  {face.RelativePath}" + (IsSuggestion ? "\nVorschlag: noch nicht bestätigt" : "");
+    public string ToolTip => $"{Face.Taken:dd.MM.yyyy}  ·  {Face.RelativePath}" + (IsSuggestion ? "\nVorschlag: noch nicht bestätigt" : "")
+        + "\nAuf einen Namen links ziehen ordnet das Gesicht (oder alle markierten) dieser Person zu.";
+
+    private bool _isPreview;
+    /// <summary>Its picture is the one shown next to the faces.</summary>
+    public bool IsPreview { get => _isPreview; set => Set(ref _isPreview, value); }
 
     private bool _isSelected = pickMode;
     public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
@@ -44,7 +52,8 @@ public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, boo
 
 public sealed class PeopleViewModel : ObservableObject
 {
-    private const int FaceLimit = 600;
+    /// <summary>Faces per page.</summary>
+    public const int PageSize = 600;
     internal const long UnknownId = -1;
 
     private readonly MainViewModel _main;
@@ -70,14 +79,21 @@ public sealed class PeopleViewModel : ObservableObject
         ConfirmCommand = new RelayCommand(() => _ = ConfirmAsync(), () => Current?.IsPerson == true && Faces.Any(f => f.IsSuggestion));
         DeletePersonCommand = new RelayCommand(DeletePerson, () => Current?.IsPerson == true);
         ShowPhotosCommand = new RelayCommand(ShowPhotos, () => Current?.IsPerson == true);
-        OpenFaceCommand = new RelayCommand<FaceViewModel>(f =>
+        OpenFaceCommand = new RelayCommand<FaceViewModel>(f => Open(f?.FullPath));
+        OpenPreviewCommand = new RelayCommand(() => Open(PreviewFace?.FullPath), () => PreviewFace?.FullPath != null);
+        ShowPreviewInExplorerCommand = new RelayCommand(() =>
         {
-            if (f?.FullPath is { } path)
-            {
-                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-                catch (Exception ex) { _main.Log($"Kann {path} nicht öffnen: {ex.Message}"); }
-            }
-        });
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{PreviewFace?.FullPath}\"") { UseShellExecute = true }); } catch { }
+        }, () => PreviewFace?.FullPath != null);
+        PreviousPageCommand = new RelayCommand(() => { _page--; _ = LoadFacesAsync(); }, () => _page > 0);
+        NextPageCommand = new RelayCommand(() => { _page++; _ = LoadFacesAsync(); }, () => (_page + 1) * PageSize < (Current?.FaceCount ?? 0));
+    }
+
+    private void Open(string? path)
+    {
+        if (path == null) return;
+        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+        catch (Exception ex) { _main.Log($"Kann {path} nicht öffnen: {ex.Message}"); }
     }
 
     public ICommand DownloadModelsCommand { get; }
@@ -90,6 +106,10 @@ public sealed class PeopleViewModel : ObservableObject
     public ICommand DeletePersonCommand { get; }
     public ICommand ShowPhotosCommand { get; }
     public ICommand OpenFaceCommand { get; }
+    public ICommand OpenPreviewCommand { get; }
+    public ICommand ShowPreviewInExplorerCommand { get; }
+    public ICommand PreviousPageCommand { get; }
+    public ICommand NextPageCommand { get; }
 
     public ObservableCollection<PeopleEntry> Persons { get; } = new();
     public ObservableCollection<PeopleEntry> Groups { get; } = new();
@@ -162,6 +182,7 @@ public sealed class PeopleViewModel : ObservableObject
         get => _current;
         private set
         {
+            if (_current == null || value == null || _current.IsPerson != value.IsPerson || _current.Id != value.Id) _page = 0;
             _current = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasCurrent));
@@ -196,6 +217,67 @@ public sealed class PeopleViewModel : ObservableObject
     {
         get => _nameText;
         set { if (Set(ref _nameText, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+
+    // ---- pages --------------------------------------------------------------------------------
+
+    private int _page;
+
+    private string _pageText = "";
+    /// <summary>"601–1.200 von 3.412"; empty when everything fits on one page.</summary>
+    public string PageText { get => _pageText; private set { if (Set(ref _pageText, value)) OnPropertyChanged(nameof(HasPages)); } }
+    public bool HasPages => PageText.Length > 0;
+
+    // ---- the picture of a face, next to the faces --------------------------------------------
+
+    private int _previewVersion;
+    private FaceViewModel? _previewFace;
+    /// <summary>Face whose picture is shown: the first one, or the one clicked last.</summary>
+    public FaceViewModel? PreviewFace
+    {
+        get => _previewFace;
+        set
+        {
+            var old = _previewFace;
+            if (!Set(ref _previewFace, value)) return;
+            if (old != null) old.IsPreview = false;
+            if (value != null) value.IsPreview = true;
+            OnPropertyChanged(nameof(PreviewText));
+            CommandManager.InvalidateRequerySuggested();
+            _ = LoadPreviewAsync(value);
+        }
+    }
+
+    public string PreviewText => PreviewFace == null ? "" : $"{PreviewFace.Face.Taken:dd.MM.yyyy HH:mm}  ·  {PreviewFace.Face.RelativePath}";
+
+    private ImageSource? _previewImage;
+    public ImageSource? PreviewImage { get => _previewImage; private set => Set(ref _previewImage, value); }
+
+    private Rect _previewBox;
+    /// <summary>The face in the picture, in the picture's pixels.</summary>
+    public Rect PreviewBox { get => _previewBox; private set => Set(ref _previewBox, value); }
+
+    private double _previewStroke = 3;
+    public double PreviewStroke { get => _previewStroke; private set => Set(ref _previewStroke, value); }
+
+    private async Task LoadPreviewAsync(FaceViewModel? face)
+    {
+        var version = ++_previewVersion;
+        if (face?.FullPath is not { } path) { PreviewImage = null; return; }
+        try
+        {
+            var image = await Task.Run(() => ThumbnailLoader.LoadUpright(path, 1200));
+            if (version != _previewVersion) return;
+            double w = image.PixelWidth, h = image.PixelHeight;
+            var f = face.Face;
+            PreviewBox = new Rect(f.X * w, f.Y * h, f.W * w, f.H * h);
+            PreviewStroke = Math.Max(2, Math.Max(w, h) / 250);
+            PreviewImage = image;
+        }
+        catch (Exception)
+        {
+            if (version == _previewVersion) PreviewImage = null;
+        }
     }
 
     private string _facesText = "";
@@ -251,14 +333,14 @@ public sealed class PeopleViewModel : ObservableObject
             foreach (var p in persons)
             {
                 Persons.Add(new PeopleEntry(true, p.Id, p.Name, p.Photos.ToString("N0"),
-                    p.Unconfirmed > 0 ? $"{p.Unconfirmed:N0} zu prüfen" : null, null));
+                    p.Unconfirmed > 0 ? $"{p.Unconfirmed:N0} zu prüfen" : null, ToImage(p.Thumbnail), p.Faces));
                 PersonNames.Add(p.Name);
             }
             Groups.Clear();
-            if (unknown > 0) Groups.Add(new PeopleEntry(false, UnknownId, "Unbekannt", unknown.ToString("N0"), "ohne Gruppe, von Hand benennen", null));
+            if (unknown > 0) Groups.Add(new PeopleEntry(false, UnknownId, "Unbekannt", unknown.ToString("N0"), "ohne Gruppe, auf Namen ziehen", null, unknown));
             int number = 1;
             foreach (var g in groups)
-                Groups.Add(new PeopleEntry(false, g.Cluster, $"Gruppe {number++}", g.Faces.ToString("N0"), null, ToImage(g.Thumbnail)));
+                Groups.Add(new PeopleEntry(false, g.Cluster, $"Gruppe {number++}", g.Faces.ToString("N0"), null, ToImage(g.Thumbnail), g.Faces));
 
             Stats = stats.Faces == 0 && stats.ScannedPictures == 0 ? ""
                 : $"{stats.ScannedPictures:N0} Bilder durchsucht  ·  {stats.Faces:N0} Gesichter  ·  {stats.WithPerson:N0} mit Namen  ·  " +
@@ -299,17 +381,23 @@ public sealed class PeopleViewModel : ObservableObject
         {
             Faces.Clear();
             FacesText = "";
+            PageText = "";
+            PreviewFace = null;
             return;
         }
+        // after naming or moving faces the last page may be gone
+        int pages = Math.Max(1, (entry.FaceCount + PageSize - 1) / PageSize);
+        if (_page >= pages) _page = pages - 1;
+        int offset = _page * PageSize;
 
         try
         {
             var faces = await Task.Run(() =>
             {
                 var index = new PhotoIndex(db);
-                return entry.IsPerson ? index.FacesOfPerson(entry.Id, FaceLimit)
-                    : entry.IsUnknown ? index.UnknownFaces(FaceLimit)
-                    : index.FacesOfGroup(entry.Id, FaceLimit);
+                return entry.IsPerson ? index.FacesOfPerson(entry.Id, PageSize, offset)
+                    : entry.IsUnknown ? index.UnknownFaces(PageSize, offset)
+                    : index.FacesOfGroup(entry.Id, PageSize, offset);
             });
             if (version != _loadVersion) return;
             Faces.Clear();
@@ -320,7 +408,10 @@ public sealed class PeopleViewModel : ObservableObject
                 ? $"{entry.Name}: {entry.Count} Bilder" + (open > 0 ? $", {open:N0} vorgeschlagene Gesichter zuerst (blau umrandet)" : "")
                 : entry.IsUnknown ? $"Unbekannt: {entry.Count} Gesichter ohne Namen und ohne Gruppe, die neuesten zuerst"
                 : $"{entry.Name}: {entry.Count} Gesichter, noch ohne Namen";
-            if (faces.Count == FaceLimit) FacesText += $"  ·  die ersten {FaceLimit:N0} werden gezeigt";
+            PageText = entry.FaceCount > PageSize
+                ? $"{offset + 1:N0}–{offset + faces.Count:N0} von {entry.FaceCount:N0}"
+                : "";
+            PreviewFace = Faces.FirstOrDefault();
             CommandManager.InvalidateRequerySuggested();
         }
         catch (Exception ex)
@@ -515,11 +606,27 @@ public sealed class PeopleViewModel : ObservableObject
         _main.ShowRecognition();
     }
 
+    /// <summary>Faces dropped onto a name in the person list: they become that person's (confirmed).</summary>
+    public async Task AssignFacesAsync(IReadOnlyList<long> faceIds, PeopleEntry person)
+    {
+        if (!person.IsPerson || faceIds.Count == 0) return;
+        if (IsBusy) { Status = "Während der Gesichtersuche kann nichts zugeordnet werden."; return; }
+        bool done = await ChangeAsync(index =>
+        {
+            if (!index.AssignFaces(faceIds, person.Id)) throw new InvalidOperationException($"{person.Name} gibt es nicht mehr.");
+            FaceClusterer.SuggestPersons(index);
+        });
+        if (!done) return;
+        Status = faceIds.Count == 1 ? $"1 Gesicht {person.Name} zugeordnet." : $"{faceIds.Count:N0} Gesichter {person.Name} zugeordnet.";
+        _main.Log($"Personen: {Status}");
+    }
+
     /// <summary>Applies a change to the index in the background, then reloads the lists.</summary>
-    private async Task ChangeAsync(Action<PhotoIndex> change, string? selectPerson = null)
+    /// <returns>False if nothing was changed (no index, a search running, or an error, shown in the status).</returns>
+    private async Task<bool> ChangeAsync(Action<PhotoIndex> change, string? selectPerson = null)
     {
         var db = DatabasePath;
-        if (!File.Exists(db) || IsBusy) return;
+        if (!File.Exists(db) || IsBusy) return false;
         try
         {
             await Task.Run(() => change(new PhotoIndex(db)));
@@ -527,11 +634,12 @@ public sealed class PeopleViewModel : ObservableObject
         catch (Exception ex)
         {
             Status = $"Änderung fehlgeschlagen: {ex.Message}";
-            return;
+            return false;
         }
 
         await RefreshListsAsync(selectPerson: selectPerson);
         await _main.Recognition.RefreshAsync();
         await _main.Settings.RefreshAsync();
+        return true;
     }
 }

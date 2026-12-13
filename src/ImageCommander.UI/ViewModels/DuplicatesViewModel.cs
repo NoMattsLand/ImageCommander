@@ -1,42 +1,141 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
+using ImageCommander.Logic.Albums;
 using ImageCommander.Logic.Duplicates;
 using ImageCommander.Logic.Import;
 
 namespace ImageCommander.UI.ViewModels;
 
-public sealed class DuplicateFileViewModel(string root, string relativePath)
+public sealed class DuplicateFileViewModel : ObservableObject
 {
-    public string RelativePath { get; } = relativePath;
-    public string FullPath { get; } = Path.Combine(root, relativePath);
-    public bool Exists { get; } = File.Exists(Path.Combine(root, relativePath));
+    private readonly DuplicateGroupViewModel _group;
+    private readonly ThumbnailLoader _thumbnails;
+
+    public DuplicateFileViewModel(DuplicateGroupViewModel group, ThumbnailLoader thumbnails, string root, string relativePath)
+    {
+        _group = group;
+        _thumbnails = thumbnails;
+        RelativePath = relativePath;
+        FullPath = Path.Combine(root, relativePath);
+        _exists = File.Exists(FullPath);
+        IsPicture = MediaFiles.IsPicture(relativePath);
+        ShowCommand = new RelayCommand(Show);
+        OpenCommand = new RelayCommand(Open, () => Exists);
+        KeepOnlyThisCommand = new RelayCommand(() => _group.KeepOnly(this), () => Exists);
+    }
+
+    public string RelativePath { get; }
+    public string FullPath { get; }
+    public string FileName => Path.GetFileName(RelativePath);
+    public string Folder => Path.GetDirectoryName(RelativePath) is { Length: > 0 } d ? d : "(Archivordner)";
+    public bool IsPicture { get; }
+
+    private bool _exists;
+    public bool Exists
+    {
+        get => _exists;
+        internal set
+        {
+            if (!Set(ref _exists, value)) return;
+            OnPropertyChanged(nameof(State));
+            OnPropertyChanged(nameof(Thumbnail));
+            if (!value) MarkedForDelete = false;
+        }
+    }
+
     public string State => Exists ? "vorhanden" : "gelöscht";
 
-    public ICommand ShowCommand => new RelayCommand(() =>
+    public ImageSource? Thumbnail => Exists && IsPicture
+        ? _thumbnails.Get(FullPath, 192, () => OnPropertyChanged(nameof(Thumbnail)))
+        : null;
+
+    private bool _markedForDelete;
+    /// <summary>Marked to be deleted. A group always keeps at least one existing file unmarked.</summary>
+    public bool MarkedForDelete
+    {
+        get => _markedForDelete;
+        set
+        {
+            if (value && (!Exists || !_group.CanMark(this)))
+            {
+                // refused: let the checkbox jump back
+                OnPropertyChanged();
+                return;
+            }
+            if (Set(ref _markedForDelete, value)) _group.MarksChanged();
+        }
+    }
+
+    public ICommand ShowCommand { get; }
+    public ICommand OpenCommand { get; }
+    public ICommand KeepOnlyThisCommand { get; }
+
+    private void Show()
     {
         var target = Exists ? $"/select,\"{FullPath}\"" : $"\"{Path.GetDirectoryName(FullPath)}\"";
         try { Process.Start(new ProcessStartInfo("explorer.exe", target) { UseShellExecute = true }); } catch { }
-    });
+    }
+
+    private void Open()
+    {
+        try { Process.Start(new ProcessStartInfo(FullPath) { UseShellExecute = true }); } catch { }
+    }
 }
 
-public sealed class DuplicateGroupViewModel
+public sealed class DuplicateGroupViewModel : ObservableObject
 {
-    public DuplicateGroupViewModel(string root, DuplicateGroup group)
+    private readonly DuplicatesViewModel _owner;
+
+    public DuplicateGroupViewModel(DuplicatesViewModel owner, ThumbnailLoader thumbnails, string root, DuplicateGroup group)
     {
+        _owner = owner;
         Crc = group.Crc;
         Size = group.Size;
-        Files = group.Files.Select(f => new DuplicateFileViewModel(root, f)).ToList();
-        ExistingCount = Files.Count(f => f.Exists);
+        Files = group.Files.Select(f => new DuplicateFileViewModel(this, thumbnails, root, f)).ToList();
+        DeleteMarkedCommand = new RelayCommand(() => _owner.DeleteMarked([this]), () => MarkedCount > 0);
     }
 
     public string Crc { get; }
     public long Size { get; }
     public IReadOnlyList<DuplicateFileViewModel> Files { get; }
-    public int ExistingCount { get; }
+    public int ExistingCount => Files.Count(f => f.Exists);
+    public int MarkedCount => Files.Count(f => f.MarkedForDelete);
     public string Header => $"CRC {Crc}  ·  {PhoneImporter.FormatBytes(Size)}  ·  {Files.Count} Namen, {ExistingCount} vorhanden";
+    public string DeleteLabel => MarkedCount > 0 ? $"{MarkedCount} markierte löschen" : "Markierte löschen";
+
+    public ICommand DeleteMarkedCommand { get; }
+
+    /// <summary>True if marking <paramref name="file"/> still leaves an existing, unmarked file in the group.</summary>
+    internal bool CanMark(DuplicateFileViewModel file) =>
+        Files.Any(f => f != file && f.Exists && !f.MarkedForDelete);
+
+    internal void KeepOnly(DuplicateFileViewModel keep)
+    {
+        if (!keep.Exists) return;
+        keep.MarkedForDelete = false;
+        foreach (var f in Files)
+            if (f != keep && f.Exists) f.MarkedForDelete = true;
+    }
+
+    internal void MarksChanged()
+    {
+        OnPropertyChanged(nameof(MarkedCount));
+        OnPropertyChanged(nameof(DeleteLabel));
+        CommandManager.InvalidateRequerySuggested();
+        _owner.MarksChanged();
+    }
+
+    internal void FilesChanged()
+    {
+        OnPropertyChanged(nameof(ExistingCount));
+        OnPropertyChanged(nameof(Header));
+        MarksChanged();
+    }
 }
 
 public sealed class DuplicatesViewModel : ObservableObject
@@ -54,13 +153,79 @@ public sealed class DuplicatesViewModel : ObservableObject
         ScanCommand = new RelayCommand(() => _running = ScanAsync(), () => !IsScanning);
         CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsScanning);
         OpenIndexCommand = new RelayCommand(OpenIndex);
+        DeleteAllMarkedCommand = new RelayCommand(() => DeleteMarked(_all), () => MarkedCount > 0 && !IsScanning);
+        _thumbnails = new ThumbnailLoader(dispatcher);
     }
+
+    private readonly ThumbnailLoader _thumbnails;
 
     public ObservableCollection<DuplicateGroupViewModel> Groups { get; } = new();
 
     public ICommand ScanCommand { get; }
     public ICommand CancelCommand { get; }
     public ICommand OpenIndexCommand { get; }
+    public ICommand DeleteAllMarkedCommand { get; }
+
+    public int MarkedCount => _all.Sum(g => g.MarkedCount);
+    public string DeleteAllLabel => MarkedCount > 0 ? $"Alle markierten löschen ({MarkedCount})" : "Alle markierten löschen";
+
+    internal void MarksChanged()
+    {
+        OnPropertyChanged(nameof(MarkedCount));
+        OnPropertyChanged(nameof(DeleteAllLabel));
+    }
+
+    /// <summary>Moves the marked files of <paramref name="groups"/> to the recycle bin, after asking.
+    /// Each group keeps at least one file: marking refuses the last one, and this checks again.</summary>
+    internal void DeleteMarked(IEnumerable<DuplicateGroupViewModel> groups)
+    {
+        var plan = groups
+            .Select(g => (Group: g, Files: g.Files.Where(f => f.MarkedForDelete && f.Exists).ToList()))
+            .Where(x => x.Files.Count > 0)
+            .ToList();
+        if (plan.Count == 0) return;
+
+        // safety net: never delete every existing copy of a group
+        foreach (var (g, files) in plan)
+            if (g.Files.Count(f => f.Exists) - files.Count < 1)
+            {
+                MessageBox.Show($"In der Gruppe CRC {g.Crc} wäre keine Datei mehr übrig. Es wurde nichts gelöscht.",
+                    "ImageCommander", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+        int count = plan.Sum(x => x.Files.Count);
+        var preview = string.Join("\n", plan.SelectMany(x => x.Files).Take(10).Select(f => "  " + f.RelativePath))
+            + (count > 10 ? $"\n  … und {count - 10} weitere" : "");
+        if (MessageBox.Show($"{count} Datei(en) in den Papierkorb verschieben?\n\n{preview}\n\nVon jeder Gruppe bleibt mindestens eine Datei erhalten.",
+                "Duplikate löschen", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
+
+        int deleted = 0, failed = 0;
+        foreach (var (g, files) in plan)
+        {
+            foreach (var f in files)
+            {
+                try
+                {
+                    RecycleBin.Delete(f.FullPath);
+                    deleted++;
+                    _main.Log($"Duplikate: in den Papierkorb: {f.RelativePath}");
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    _main.Log($"Duplikate: {f.RelativePath} konnte nicht gelöscht werden: {ex.Message}");
+                }
+                f.Exists = File.Exists(f.FullPath);
+            }
+            g.FilesChanged();
+        }
+
+        UpdateSummary();
+        Status = $"{deleted} Datei(en) in den Papierkorb verschoben" + (failed > 0 ? $", {failed} nicht gelöscht (siehe Log)." : ".");
+        _main.Log($"Duplikate: {Status}");
+    }
 
     public string Root => _main.DestinationRoot;
     public string IndexPath => Path.Combine(Root, CrcIndex.FileName);
@@ -167,15 +332,20 @@ public sealed class DuplicatesViewModel : ObservableObject
 
     private void ShowGroups(string root, IReadOnlyList<DuplicateGroup> groups)
     {
-        _all = groups.Select(g => new DuplicateGroupViewModel(root, g))
+        _all = groups.Select(g => new DuplicateGroupViewModel(this, _thumbnails, root, g))
             .OrderByDescending(g => g.ExistingCount > 1).ThenByDescending(g => g.Size).ToList();
+        UpdateSummary();
+        MarksChanged();
+        ApplyFilter();
+    }
 
+    private void UpdateSummary()
+    {
         var open = _all.Where(g => g.ExistingCount > 1).ToList();
         long wasted = open.Sum(g => (g.ExistingCount - 1) * g.Size);
         Summary = _all.Count == 0
             ? "Keine Duplikate bekannt."
             : $"{_all.Count} Duplikatgruppen  ·  {open.Count} davon mit mehreren vorhandenen Dateien ({open.Sum(g => g.ExistingCount - 1)} überzählig, {PhoneImporter.FormatBytes(wasted)})";
-        ApplyFilter();
     }
 
     private void ApplyFilter()

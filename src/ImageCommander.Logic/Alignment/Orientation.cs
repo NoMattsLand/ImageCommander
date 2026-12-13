@@ -1,3 +1,4 @@
+using ImageCommander.Logic.Infrastructure;
 using System.IO;
 using System.IO.Hashing;
 using System.Windows.Media;
@@ -45,13 +46,7 @@ public static class Orientation
     public static List<RotatedPicture> Scan(string root, Action<OrientationScanProgress>? progress = null,
         Action<string>? log = null, CancellationToken ct = default)
     {
-        var files = new DirectoryInfo(root)
-            .EnumerateFiles("*", new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-            })
+        var files = ArchiveLayout.EnumerateFiles(root)
             .Where(f => IsFixable(f.Name))
             .ToList();
 

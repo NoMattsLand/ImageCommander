@@ -25,6 +25,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RecognitionViewModel Recognition { get; }
     public PeopleViewModel People { get; }
     public SettingsViewModel Settings { get; }
+    public FolderImportViewModel FolderImport { get; }
 
     /// <summary>The Personen tab asks to show the Bilder ansehen tab (with a person filter set).</summary>
     public event Action? RecognitionRequested;
@@ -53,6 +54,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Recognition = new RecognitionViewModel(this, dispatcher);
         People = new PeopleViewModel(this, dispatcher);
         Settings = new SettingsViewModel(this);
+        FolderImport = new FolderImportViewModel(this, dispatcher);
         BrowseCommand = new RelayCommand(Browse);
         OpenDestinationCommand = new RelayCommand(() => OpenFolder(DestinationRoot));
         OpenLogFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataDirectory));
@@ -112,6 +114,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Saved view options of "Bilder ansehen"; changes are saved with <see cref="SaveSettings"/>.</summary>
     internal ViewerSettings Viewer => _settings.Viewer ??= new ViewerSettings();
 
+    /// <summary>Album folders are updated as soon as an album changes.</summary>
+    internal bool AlbumsAutoSync
+    {
+        get => _settings.AlbumsAutoSync;
+        set { _settings.AlbumsAutoSync = value; SaveSettings(); }
+    }
+
     internal void SaveSettings()
     {
         foreach (var vm in Phones.Where(p => p.IsKnown))
@@ -128,7 +137,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void Browse()
     {
-        var dialog = new OpenFolderDialog { Title = "Folder for the year folders", InitialDirectory = Directory.Exists(DestinationRoot) ? DestinationRoot : null };
+        var dialog = new OpenFolderDialog { Title = "Zielordner (Archiv mit den Jahresordnern)", InitialDirectory = Directory.Exists(DestinationRoot) ? DestinationRoot : null };
         if (dialog.ShowDialog() == true) DestinationRoot = dialog.FolderName;
     }
 
@@ -341,11 +350,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Log($"{vm.Name}: {Sentences(outcome.ToString(), counts, r.Error)}");
         _ = Duplicates.LoadAsync(); // sync may have recorded new duplicates
-        if (r.FilesCopied > 0) _ = UpdateIndexAfterSyncAsync();
+        if (r.FilesCopied > 0) _ = UpdateIndexAfterImportAsync();
     }
 
-    /// <summary>New pictures become searchable by time and place, then by person (once faces were searched before).</summary>
-    private async Task UpdateIndexAfterSyncAsync()
+    /// <summary>New pictures (from a phone or a folder) become searchable by time and place, then by person
+    /// (once faces were searched before).</summary>
+    internal async Task UpdateIndexAfterImportAsync()
     {
         await Recognition.RunIndexAsync(automatic: true);
         await People.StartScan(automatic: true);
@@ -366,7 +376,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static string FormatLastImport(DateTime? time) =>
         time is { } t ? $"Last import {t:dd.MM.yyyy HH:mm}" : "Never imported";
 
-    public bool IsImporting => Phones.Any(p => p.IsBusy);
+    public bool IsImporting => Phones.Any(p => p.IsBusy) || FolderImport.IsBusy;
 
     /// <summary>Cancels running imports and waits for them to clean up their temporary files.</summary>
     public async Task StopAllAsync()
@@ -375,6 +385,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             .OfType<Task>().ToList();
         await Task.WhenAll(
             Task.WhenAny(Task.WhenAll(running), Task.Delay(TimeSpan.FromSeconds(15))),
+            FolderImport.StopAsync(),
             Duplicates.StopAsync(),
             Alignment.StopAsync(),
             Recognition.StopAsync(),

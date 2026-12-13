@@ -1,4 +1,4 @@
-using System.IO.Hashing;
+﻿using System.IO.Hashing;
 using ImageCommander.Logic.Devices;
 using ImageCommander.Logic.Duplicates;
 
@@ -63,7 +63,7 @@ public sealed class PhoneImporter
     public const string PartialExtension = ".icpartial";
 
     /// <summary>Two phones can import at the same time into the same year folders.</summary>
-    private static readonly object DestinationGate = new();
+    internal static readonly object DestinationGate = new();
 
     /// <summary>A read from the phone that makes no progress for this long counts as a lost connection.</summary>
     public TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(60);
@@ -406,12 +406,14 @@ public sealed class PhoneImporter
         for (int i = 1; ; i++) yield return $"{stem} ({i}){ext}";
     }
 
-    private void EnsureFreeSpace(string dir, long needed)
+    private void EnsureFreeSpace(string dir, long needed) => EnsureFreeSpace(dir, needed, ReserveBytes);
+
+    internal static void EnsureFreeSpace(string dir, long needed, long reserveBytes)
     {
         var root = Path.GetPathRoot(Path.GetFullPath(dir));
         if (string.IsNullOrEmpty(root) || root.StartsWith(@"\\")) return; // network share: let the write fail if full
         var drive = new DriveInfo(root);
-        if (drive.AvailableFreeSpace < needed + ReserveBytes)
+        if (drive.AvailableFreeSpace < needed + reserveBytes)
             throw new DestinationException($"Drive {drive.Name} is full ({FormatBytes(drive.AvailableFreeSpace)} free).");
     }
 
@@ -440,7 +442,7 @@ public sealed class PhoneImporter
         return task.Result;
     }
 
-    private static void CleanUpStalePartials(string root, Action<string>? log)
+    internal static void CleanUpStalePartials(string root, Action<string>? log)
     {
         try
         {

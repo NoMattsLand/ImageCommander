@@ -159,6 +159,65 @@
             </Setter>
         </Style>
 
+        <!-- tabs inside a page (Import: Sync / Import Images); the window-wide TabItem style is the left navigation -->
+        <Style x:Key="SubTabItem" TargetType="TabItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2"
+                                Padding="14,6" Margin="0,0,4,0">
+                            <ContentPresenter x:Name="Hd" ContentSource="Header" TextElement.Foreground="#505050" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E6E6E6" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0B5CAD" />
+                                <Setter TargetName="Hd" Property="TextElement.Foreground" Value="#202020" />
+                                <Setter TargetName="Hd" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SubTabControl" TargetType="TabControl">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource SubTabItem}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" BorderBrush="#DADADA" BorderThickness="0,0,0,1" Margin="0,0,0,12">
+                                <StackPanel IsItemsHost="True" Orientation="Horizontal" />
+                            </Border>
+                            <ContentPresenter ContentSource="SelectedContent" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StatusText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#505050" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Working">
+                    <Setter Property="Foreground" Value="#0B5CAD" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Success">
+                    <Setter Property="Foreground" Value="#2E7D32" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Warning">
+                    <Setter Property="Foreground" Value="#9A6700" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Error">
+                    <Setter Property="Foreground" Value="#C62828" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <Style x:Key="NavGlyph" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
             <Setter Property="FontSize" Value="16" />
@@ -180,28 +239,60 @@
         <DataTemplate DataType="{x:Type vm:DuplicateGroupViewModel}">
             <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
                 <StackPanel>
-                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <DockPanel Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="{Binding DeleteLabel}" Command="{Binding DeleteMarkedCommand}"
+                                Padding="8,1" MinWidth="0" FontSize="11.5"
+                                ToolTip="Markierte Dateien dieser Gruppe in den Papierkorb verschieben" />
+                        <TextBlock Text="{Binding Header}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
                     <ItemsControl ItemsSource="{Binding Files}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <DockPanel Margin="0,1">
-                                    <Button DockPanel.Dock="Right" Content="Zeigen" Command="{Binding ShowCommand}"
-                                            Padding="8,1" MinWidth="0" FontSize="11.5" ToolTip="Im Explorer zeigen" />
-                                    <TextBlock DockPanel.Dock="Right" Text="{Binding State}" Width="70" FontSize="11.5" VerticalAlignment="Center">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="#2E7D32" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Exists}" Value="False">
-                                                        <Setter Property="Foreground" Value="#909090" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <TextBlock Text="{Binding RelativePath}" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis" />
-                                </DockPanel>
+                                <Border x:Name="Tile" Width="200" Margin="0,0,8,8" Padding="6" CornerRadius="4"
+                                        BorderThickness="2" BorderBrush="#E0E0E0" Background="White">
+                                    <StackPanel>
+                                        <Button Command="{Binding OpenCommand}" Height="150" Cursor="Hand" Padding="0"
+                                                Background="#F4F4F4" BorderThickness="0" ToolTip="Öffnen">
+                                            <Grid>
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                                <TextBlock x:Name="NoPreview" Text="{Binding State}" Foreground="#909090"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            </Grid>
+                                        </Button>
+                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="12" Margin="0,4,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding RelativePath}" />
+                                        <TextBlock Text="{Binding Folder}" FontFamily="Consolas" FontSize="11" Foreground="#707070"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding RelativePath}" />
+                                        <DockPanel Margin="0,4,0,0">
+                                            <Button DockPanel.Dock="Right" Content="Zeigen" Command="{Binding ShowCommand}"
+                                                    Padding="6,1" MinWidth="0" FontSize="11" ToolTip="Im Explorer zeigen" />
+                                            <CheckBox x:Name="DeleteBox" Content="Löschen" IsChecked="{Binding MarkedForDelete}"
+                                                      IsEnabled="{Binding Exists}" VerticalAlignment="Center" FontSize="11.5"
+                                                      ToolTip="Zum Löschen markieren. Eine Datei jeder Gruppe bleibt immer erhalten." />
+                                        </DockPanel>
+                                        <Button Content="Nur diese behalten" Command="{Binding KeepOnlyThisCommand}"
+                                                Margin="0,4,0,0" Padding="6,1" MinWidth="0" FontSize="11"
+                                                ToolTip="Alle anderen vorhandenen Dateien dieser Gruppe zum Löschen markieren" />
+                                    </StackPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding MarkedForDelete}" Value="True">
+                                        <Setter TargetName="Tile" Property="BorderBrush" Value="#D32F2F" />
+                                        <Setter TargetName="Tile" Property="Background" Value="#FDECEA" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Exists}" Value="False">
+                                        <Setter TargetName="Tile" Property="Opacity" Value="0.55" />
+                                        <Setter TargetName="NoPreview" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsPicture}" Value="False">
+                                        <Setter TargetName="NoPreview" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -214,54 +305,139 @@
         <TabItem>
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE895;" Style="{StaticResource NavGlyph}" />
-                    <TextBlock Text="Synch" VerticalAlignment="Center" />
+                    <TextBlock Text="&#xE8B5;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Import" VerticalAlignment="Center" />
                 </StackPanel>
             </TabItem.Header>
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" MinHeight="140" />
+                    <RowDefinition Height="*" MinHeight="180" />
                     <RowDefinition Height="6" />
                     <RowDefinition Height="170" MinHeight="80" />
                 </Grid.RowDefinitions>
 
-                <!-- destination and options -->
+                <!-- destination: the archive both the phone sync and the folder import copy into -->
                 <Border Style="{StaticResource Card}" Margin="0,0,0,14">
                     <StackPanel>
-                        <TextBlock Text="COPY NEW PICTURES TO" Style="{StaticResource Heading}" />
+                        <TextBlock Text="ZIELORDNER (ARCHIV) FÜR SYNC UND IMPORT" Style="{StaticResource Heading}" />
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenDestinationCommand}" />
-                            <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding BrowseCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Öffnen" Command="{Binding OpenDestinationCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Ändern…" Command="{Binding BrowseCommand}" />
                             <TextBox Text="{Binding DestinationRoot, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
                         </DockPanel>
                         <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,4,0,8"
-                                   Text="Pictures go into a folder per year (e.g. …\2025). Camera and WhatsApp folders on internal storage and SD card are searched." />
-                        <WrapPanel>
-                            <CheckBox Content="Import automatically when a phone is connected" IsChecked="{Binding AutoImport}" Margin="0,0,20,4" />
-                            <CheckBox Content="Include videos" IsChecked="{Binding IncludeVideos}" Margin="0,0,20,4" />
-                            <CheckBox Content="Include pictures I sent on WhatsApp" IsChecked="{Binding IncludeWhatsAppSent}" Margin="0,0,20,4" />
-                        </WrapPanel>
+                                   Text="Bilder kommen in einen Ordner pro Jahr (z. B. …\2025). Bilder, die schon im Archiv sind, werden nicht noch einmal kopiert." />
+                        <CheckBox Content="Videos mitnehmen" IsChecked="{Binding IncludeVideos}" HorizontalAlignment="Left" />
                     </StackPanel>
                 </Border>
 
-                <!-- phones -->
-                <DockPanel Grid.Row="1">
-                    <TextBlock DockPanel.Dock="Top" Text="PHONES" Style="{StaticResource Heading}" />
-                    <Grid>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding Phones}" />
-                        </ScrollViewer>
-                        <Border Style="{StaticResource Card}" VerticalAlignment="Top"
-                                Visibility="{Binding HasNoPhones, Converter={StaticResource BoolToVis}}">
-                            <TextBlock TextWrapping="Wrap" Foreground="#606060">
-                                No phone yet. Connect an Android phone with a USB cable, unlock it and choose
-                                <Run FontWeight="SemiBold" Text="File transfer" /> in its USB notification.
-                                It shows up here and you can add it with <Run FontWeight="SemiBold" Text="Add phone" />.
-                            </TextBlock>
-                        </Border>
-                    </Grid>
-                </DockPanel>
+                <TabControl Grid.Row="1" Style="{StaticResource SubTabControl}">
+                    <!-- phones -->
+                    <TabItem Header="Sync">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,0,0,6"
+                                           Text="Camera and WhatsApp folders on internal storage and SD card are searched." />
+                                <WrapPanel>
+                                    <CheckBox Content="Import automatically when a phone is connected" IsChecked="{Binding AutoImport}" Margin="0,0,20,4" />
+                                    <CheckBox Content="Include pictures I sent on WhatsApp" IsChecked="{Binding IncludeWhatsAppSent}" Margin="0,0,20,4" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="PHONES" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Phones}" />
+                                </ScrollViewer>
+                                <Border Style="{StaticResource Card}" VerticalAlignment="Top"
+                                        Visibility="{Binding HasNoPhones, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock TextWrapping="Wrap" Foreground="#606060">
+                                        No phone yet. Connect an Android phone with a USB cable, unlock it and choose
+                                        <Run FontWeight="SemiBold" Text="File transfer" /> in its USB notification.
+                                        It shows up here and you can add it with <Run FontWeight="SemiBold" Text="Add phone" />.
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+
+                    <!-- folders on the PC -->
+                    <TabItem Header="Import Images">
+                        <DockPanel DataContext="{Binding FolderImport}">
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="Importieren" Command="{Binding ImportCommand}" FontWeight="SemiBold" />
+                                        <Button Content="Abbrechen" Command="{Binding CancelCommand}"
+                                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                    <Button Content="Ordner hinzufügen…" Command="{Binding AddFolderCommand}" Margin="0" HorizontalAlignment="Left" />
+                                </DockPanel>
+                                <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,6,0,0" TextWrapping="Wrap"
+                                           Text="Die Bilder der Ordner (mit Unterordnern) werden ins Archiv kopiert, die Ordner selbst bleiben unverändert. Der Zielordner und seine Unterordner können nicht gewählt werden. Mit „Als Album“ kommen alle Bilder des Ordners in ein Album, auch die, die schon im Archiv waren." />
+                                <TextBlock Text="{Binding Status}" Foreground="#C62828" TextWrapping="Wrap" Margin="0,6,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                                    <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
+                                                 IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}" />
+                                    <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="ORDNER" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Folders}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#C79A2C"
+                                                                   VerticalAlignment="Top" Margin="0,2,12,0" />
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Text="{Binding Path}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Path}" />
+                                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                                <CheckBox Content="Als Album:" IsChecked="{Binding AsAlbum}" VerticalAlignment="Center" />
+                                                                <TextBox Text="{Binding AlbumName, UpdateSourceTrigger=PropertyChanged}" Width="260"
+                                                                         Margin="8,0,0,0" Padding="4,2" IsEnabled="{Binding AsAlbum}"
+                                                                         ToolTip="Name des Albums; gibt es schon ein Album mit diesem Namen, kommen die Bilder dazu" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="2" Content="Entfernen" Command="{Binding RemoveCommand}" VerticalAlignment="Top"
+                                                                Padding="8,2" MinWidth="0" ToolTip="Ordner aus der Liste nehmen (es wird nichts gelöscht)" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <Border Style="{StaticResource Card}" VerticalAlignment="Top"
+                                        Visibility="{Binding HasNoFolders, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock TextWrapping="Wrap" Foreground="#606060">
+                                        Noch kein Ordner gewählt. Mit <Run FontWeight="SemiBold" Text="Ordner hinzufügen…" /> einen oder mehrere
+                                        Ordner mit Bildern wählen, dann <Run FontWeight="SemiBold" Text="Importieren" />.
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
 
                 <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
 
@@ -317,7 +493,12 @@
                 </Border>
 
                 <DockPanel Grid.Row="1" Margin="0,0,0,6">
-                    <CheckBox DockPanel.Dock="Right" Content="Nur Gruppen mit mehreren vorhandenen Dateien" IsChecked="{Binding OnlyOpen}" />
+                    <Button DockPanel.Dock="Right" Content="{Binding DeleteAllLabel}" Command="{Binding DeleteAllMarkedCommand}"
+                            Margin="12,0,0,0" Padding="8,1" MinWidth="0"
+                            ToolTip="Alle markierten Dateien in allen Gruppen in den Papierkorb verschieben" />
+                    <CheckBox DockPanel.Dock="Right" Content="Nur Gruppen mit mehreren vorhandenen Dateien" IsChecked="{Binding OnlyOpen}"
+                              VerticalAlignment="Center"
+                              ToolTip="Blendet Gruppen aus, in denen nur noch eine Datei vorhanden ist (die übrigen Namen sind schon gelöscht). Dort gibt es nichts mehr aufzuräumen." />
                     <TextBlock Text="{Binding Summary}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
                 </DockPanel>
 
@@ -453,6 +634,36 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
+                <Grid.Resources>
+                    <!-- right click on pictures (list, list with pictures, tiles); acts on all marked pictures -->
+                    <ContextMenu x:Key="PhotoMenu" x:Shared="False">
+                        <MenuItem Header="Zu Album hinzufügen" ItemsSource="{Binding AlbumTargets}" IsEnabled="{Binding HasAlbums}">
+                            <MenuItem.ItemContainerStyle>
+                                <Style TargetType="MenuItem">
+                                    <!-- a TextBlock, so "_" in a name is not taken as an access key -->
+                                    <Setter Property="HeaderTemplate">
+                                        <Setter.Value>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Name}" />
+                                            </DataTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Setter Property="Command" Value="{Binding AddCommand}" />
+                                </Style>
+                            </MenuItem.ItemContainerStyle>
+                        </MenuItem>
+                        <MenuItem Header="Neues Album mit Auswahl…" Command="{Binding NewAlbumFromSelectionCommand}" />
+                        <MenuItem Command="{Binding RemoveFromAlbumCommand}"
+                                  Visibility="{Binding IsAlbumFilterActive, Converter={StaticResource BoolToVis}}">
+                            <MenuItem.Header>
+                                <TextBlock Text="{Binding RemoveFromAlbumHeader}" />
+                            </MenuItem.Header>
+                        </MenuItem>
+                        <Separator />
+                        <MenuItem Header="Öffnen" Command="{Binding OpenFileCommand}" />
+                        <MenuItem Header="Im Explorer zeigen" Command="{Binding ShowInExplorerCommand}" />
+                    </ContextMenu>
+                </Grid.Resources>
 
                 <!-- analysis -->
                 <Border Style="{StaticResource Card}" Margin="0,0,0,10">
@@ -522,6 +733,8 @@
                             <RowDefinition Height="2*" MinHeight="70" />
                             <RowDefinition Height="10" />
                             <RowDefinition Height="*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="1.5*" MinHeight="120" />
                         </Grid.RowDefinitions>
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" Text="JAHRE" Style="{StaticResource Heading}" />
@@ -582,6 +795,66 @@
                                 </TextBlock>
                             </Grid>
                         </DockPanel>
+                        <GridSplitter Grid.Row="5" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="6">
+                            <DockPanel DockPanel.Dock="Top">
+                                <Button DockPanel.Dock="Right" Command="{Binding NewAlbumCommand}" Margin="0" MinWidth="0" Padding="8,1"
+                                        ToolTip="Neues (leeres) Album anlegen" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                        <TextBlock Text="Neu" />
+                                    </StackPanel>
+                                </Button>
+                                <TextBlock Text="ALBEN" Style="{StaticResource Heading}" />
+                            </DockPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                <WrapPanel>
+                                    <Button Content="{Binding SyncAlbumsText}" Command="{Binding SyncAlbumsCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3"
+                                            ToolTip="Legt unter Alben\&lt;Albumname&gt; im Archiv einen Ordner an und kopiert die Bilder des Albums hinein. Dateien, die nicht (mehr) zum Album gehören, werden erst nach Rückfrage in den Papierkorb verschoben." />
+                                    <Button Content="Ordner öffnen" Command="{Binding OpenAlbumsFolderCommand}" Margin="0,0,0,4" MinWidth="0" Padding="10,3" />
+                                </WrapPanel>
+                                <CheckBox Content="Ordner automatisch aktualisieren" IsChecked="{Binding AutoSyncAlbums}" Margin="0,2,0,0"
+                                          ToolTip="Jede Änderung an einem Album wird sofort in seinen Ordner übernommen (Entfernen nach Rückfrage)." />
+                                <TextBlock Text="{Binding AlbumStatus}" Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Grid>
+                                <ListBox x:Name="AlbumsList" ItemsSource="{Binding Albums}" SelectedItem="{Binding SelectedAlbum}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                                         DragOver="AlbumsList_DragOver" DragLeave="AlbumsList_DragLeave" Drop="AlbumsList_Drop">
+                                    <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand"
+                                                   ContextMenuService.IsEnabled="{Binding IsAlbum}">
+                                            <DockPanel.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Ordner erstellen / aktualisieren" Command="{Binding SyncCommand}" />
+                                                    <MenuItem Header="Ordner öffnen" Command="{Binding OpenFolderCommand}" />
+                                                    <Separator />
+                                                    <MenuItem Header="Umbenennen…" Command="{Binding RenameCommand}" />
+                                                    <MenuItem Header="Löschen…" Command="{Binding DeleteCommand}" />
+                                                </ContextMenu>
+                                            </DockPanel.ContextMenu>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="Mit „Neu“ ein Album anlegen, dann Bilder darauf ziehen oder per Rechtsklick hinzufügen. Strg/Umschalt-Klick markiert mehrere Bilder."
+                                           Foreground="#909090" FontSize="11.5" TextWrapping="Wrap" Margin="8" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Albums.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
                     </Grid>
 
                     <DockPanel Grid.Column="2">
@@ -612,9 +885,12 @@
                         <TextBlock DockPanel.Dock="Top" Text="{Binding ResultText}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" Margin="2,0,0,6" />
                         <Grid>
                             <!-- list -->
-                            <DataGrid ItemsSource="{Binding Results}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True"
-                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Single" BorderBrush="#E0E0E0"
+                            <DataGrid x:Name="ListGrid" ItemsSource="{Binding Results}" AutoGenerateColumns="False" IsReadOnly="True"
+                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Extended" BorderBrush="#E0E0E0"
                                       Background="White" RowBackground="White" AlternatingRowBackground="#FAFAFA"
+                                      ContextMenu="{StaticResource PhotoMenu}" SelectionChanged="ResultGrid_SelectionChanged"
+                                      PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                      PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown"
                                       EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                       Visibility="{Binding IsListMode, Converter={StaticResource BoolToVis}}">
                                 <DataGrid.InputBindings>
@@ -629,9 +905,12 @@
                             </DataGrid>
 
                             <!-- list with small pictures: only rows on screen load their picture -->
-                            <DataGrid ItemsSource="{Binding Results}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True"
-                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Single" BorderBrush="#E0E0E0"
+                            <DataGrid x:Name="PictureListGrid" ItemsSource="{Binding Results}" AutoGenerateColumns="False" IsReadOnly="True"
+                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Extended" BorderBrush="#E0E0E0"
                                       Background="White" RowBackground="White" AlternatingRowBackground="#FAFAFA" RowHeight="56"
+                                      ContextMenu="{StaticResource PhotoMenu}" SelectionChanged="ResultGrid_SelectionChanged"
+                                      PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                      PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown"
                                       EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                       VirtualizingPanel.ScrollUnit="Pixel"
                                       Visibility="{Binding IsListWithPicturesMode, Converter={StaticResource BoolToVis}}">
@@ -680,7 +959,10 @@
                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                      VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page"
                                      Visibility="{Binding IsTileMode, Converter={StaticResource BoolToVis}}"
-                                     SizeChanged="TileList_SizeChanged" PreviewKeyDown="TileList_PreviewKeyDown" PreviewMouseLeftButtonDown="TileList_PreviewMouseLeftButtonDown" PreviewMouseWheel="TileList_PreviewMouseWheel">
+                                     SizeChanged="TileList_SizeChanged" PreviewKeyDown="TileList_PreviewKeyDown" PreviewMouseWheel="TileList_PreviewMouseWheel"
+                                     ContextMenu="{StaticResource PhotoMenu}"
+                                     PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                     PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="Template">
@@ -706,12 +988,6 @@
                                                             Width="{Binding DataContext.TileSize, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                                             Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                                             ToolTip="{Binding RelativePath}">
-                                                        <Border.InputBindings>
-                                                            <MouseBinding Gesture="LeftClick" CommandParameter="{Binding}"
-                                                                          Command="{Binding DataContext.SelectHitCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
-                                                            <MouseBinding Gesture="LeftDoubleClick"
-                                                                          Command="{Binding DataContext.OpenFileCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
-                                                        </Border.InputBindings>
                                                         <Border.Style>
                                                             <Style TargetType="Border">
                                                                 <Setter Property="BorderBrush" Value="Transparent" />
@@ -832,15 +1108,25 @@
                         </Grid.RowDefinitions>
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" Text="PERSONEN" Style="{StaticResource Heading}" />
-                            <ListBox ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <!-- faces can be dropped onto a name here -->
+                            <ListBox x:Name="PersonsList" ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                                     DragOver="PersonsList_DragOver" DragLeave="PersonsList_DragLeave" Drop="PersonsList_Drop">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" ToolTip="Bilder" />
-                                            <TextBlock DockPanel.Dock="Bottom" Text="{Binding Note}" Foreground="#0B5CAD" FontSize="11"
-                                                       Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="20" Margin="0,0,8,0" ClipToBounds="True" Background="#E0E0E0">
+                                                <Border.Clip>
+                                                    <EllipseGeometry Center="20,20" RadiusX="20" RadiusY="20" />
+                                                </Border.Clip>
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Bilder" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Note}" Foreground="#0B5CAD" FontSize="11"
+                                                           Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -904,9 +1190,55 @@
                                                 Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}" />
                                     </WrapPanel>
                                     <TextBlock Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding HintText}" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasPages, Converter={StaticResource BoolToVis}}">
+                                        <Button Command="{Binding PreviousPageCommand}" Margin="0" MinWidth="0" Padding="10,2" ToolTip="Die vorigen 600 Gesichter">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <TextBlock Text="Zurück" />
+                                            </StackPanel>
+                                        </Button>
+                                        <TextBlock Text="{Binding PageText}" VerticalAlignment="Center" Margin="10,0" Foreground="#404040" />
+                                        <Button Command="{Binding NextPageCommand}" Margin="0" MinWidth="0" Padding="10,2" ToolTip="Die nächsten 600 Gesichter">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="Weiter" />
+                                                <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
                                 </StackPanel>
-                                <ListBox ItemsSource="{Binding Faces}" BorderThickness="0" Background="Transparent"
-                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="200" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="340" MinWidth="160" />
+                                    </Grid.ColumnDefinitions>
+                                    <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+
+                                    <!-- the picture of the face clicked last (or the first), the face marked -->
+                                    <DockPanel Grid.Column="2">
+                                        <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                            <TextBlock Text="{Binding PreviewText}" FontSize="11.5" Foreground="#606060" TextWrapping="Wrap" />
+                                            <WrapPanel Margin="0,6,0,0">
+                                                <Button Content="Öffnen" Command="{Binding OpenPreviewCommand}" Margin="0,0,6,0" MinWidth="0" Padding="10,3" />
+                                                <Button Content="Im Explorer" Command="{Binding ShowPreviewInExplorerCommand}" Margin="0" MinWidth="0" Padding="10,3" />
+                                            </WrapPanel>
+                                        </StackPanel>
+                                        <Viewbox Stretch="Uniform" StretchDirection="Both" VerticalAlignment="Top">
+                                            <Grid Width="{Binding PreviewImage.PixelWidth}" Height="{Binding PreviewImage.PixelHeight}">
+                                                <Image Source="{Binding PreviewImage}" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <Canvas>
+                                                    <Rectangle Canvas.Left="{Binding PreviewBox.X}" Canvas.Top="{Binding PreviewBox.Y}"
+                                                               Width="{Binding PreviewBox.Width}" Height="{Binding PreviewBox.Height}"
+                                                               Stroke="#FFC107" StrokeThickness="{Binding PreviewStroke}" RadiusX="4" RadiusY="4" />
+                                                </Canvas>
+                                            </Grid>
+                                        </Viewbox>
+                                    </DockPanel>
+
+                                <ListBox x:Name="FacesList" ItemsSource="{Binding Faces}" BorderThickness="0" Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         PreviewMouseLeftButtonDown="FacesList_PreviewMouseLeftButtonDown" PreviewMouseMove="FacesList_PreviewMouseMove"
+                                         PreviewMouseLeftButtonUp="FacesList_PreviewMouseLeftButtonUp">
                                     <ListBox.Style>
                                         <!-- in a group a click toggles one face (all start selected); elsewhere Ctrl/Shift pick several -->
                                         <Style TargetType="ListBox">
@@ -933,16 +1265,16 @@
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
                                             <Border Width="88" Height="88" CornerRadius="4" ClipToBounds="True" ToolTip="{Binding ToolTip}" BorderThickness="2">
-                                                <Border.InputBindings>
-                                                    <MouseBinding Gesture="LeftDoubleClick" CommandParameter="{Binding}"
-                                                                  Command="{Binding DataContext.OpenFaceCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
-                                                </Border.InputBindings>
                                                 <Border.Style>
                                                     <Style TargetType="Border">
                                                         <Setter Property="BorderBrush" Value="Transparent" />
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsSuggestion}" Value="True">
                                                                 <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                            </DataTrigger>
+                                                            <!-- its picture is shown on the right -->
+                                                            <DataTrigger Binding="{Binding IsPreview}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="#FFC107" />
                                                             </DataTrigger>
                                                             <!-- deselected in a group: someone else, goes to Unbekannt when the group is named -->
                                                             <MultiDataTrigger>
@@ -961,6 +1293,7 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
+                                </Grid>
                             </DockPanel>
                             <TextBlock TextWrapping="Wrap" Foreground="#606060" VerticalAlignment="Top"
                                        Visibility="{Binding HasNoCurrent, Converter={StaticResource BoolToVis}}">
