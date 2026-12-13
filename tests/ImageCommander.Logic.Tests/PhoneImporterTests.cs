@@ -37,6 +37,8 @@ public sealed class PhoneImporterTests : IDisposable
              @"2024\20240816_112330.jpg", @"2025\20251224_174514.jpg"],
             ArchiveFiles());
         Assert.Equal(1000, new FileInfo(Path.Combine(_dest, "2024", "20240816_112330.jpg")).Length);
+        // the copy is written as a hidden partial file; the finished picture must not stay hidden
+        Assert.All(ArchiveFiles(), f => Assert.False(File.GetAttributes(Path.Combine(_dest, f)).HasFlag(FileAttributes.Hidden), f));
     }
 
     [Fact]

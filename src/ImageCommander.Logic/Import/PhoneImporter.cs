@@ -262,6 +262,9 @@ public sealed class PhoneImporter
                     }
                     finalPath = FreeName(yearDir, file.Name);
                     File.Move(partial, finalPath);
+                    // The partial file was hidden; the rename keeps that, and hidden pictures are skipped by
+                    // Explorer and every archive scan (time/place, faces, duplicates, orientation).
+                    File.SetAttributes(finalPath, File.GetAttributes(finalPath) & ~FileAttributes.Hidden);
                 }
 
                 if (options.CrcIndex is { } idx)
