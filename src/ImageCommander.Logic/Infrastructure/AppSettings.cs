@@ -10,6 +10,17 @@ public sealed class KnownPhone
     public DateTime? LastImport { get; set; }
 }
 
+/// <summary>How "Bilder ansehen" shows the pictures.</summary>
+public sealed class ViewerSettings
+{
+    /// <summary>List, ListWithPictures or Tiles.</summary>
+    public string Mode { get; set; } = "Tiles";
+    public double TileSize { get; set; } = 160;
+    public bool OldestFirst { get; set; }
+    public bool ShowPreview { get; set; } = true;
+    public bool ShowCaptions { get; set; } = true;
+}
+
 public sealed class AppSettings
 {
     public string DestinationRoot { get; set; } = @"E:\AltPc\___bilder\Camera";
@@ -17,6 +28,7 @@ public sealed class AppSettings
     public bool IncludeVideos { get; set; }
     public bool IncludeWhatsAppSent { get; set; }
     public List<KnownPhone> Phones { get; set; } = new();
+    public ViewerSettings Viewer { get; set; } = new();
 }
 
 public static class AppPaths

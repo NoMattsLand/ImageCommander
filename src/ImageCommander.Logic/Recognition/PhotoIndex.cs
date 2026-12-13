@@ -14,7 +14,7 @@ public sealed record PhotoRecord(
     GeoPlace? Place);
 
 public sealed record PhotoQuery(string? PlaceText = null, DateTime? From = null, DateTime? To = null,
-    bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null);
+    bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null, bool OldestFirst = false);
 
 public sealed record PhotoHit(
     string RelativePath,
@@ -237,7 +237,8 @@ public sealed partial class PhotoIndex
          OR (length($code) >= 3 AND ulower(path) LIKE $q))
         """;
 
-    /// <summary>Finds photos (never those showing a hidden person); returns at most <see cref="PhotoQuery.Limit"/> hits (newest first) and the total count.</summary>
+    /// <summary>Finds photos (never those showing a hidden person); returns at most <see cref="PhotoQuery.Limit"/> hits
+    /// (newest first, or oldest first) and the total count.</summary>
     public (List<PhotoHit> Hits, int Total) Search(PhotoQuery query)
     {
         var where = new List<string>();
@@ -277,7 +278,7 @@ public sealed partial class PhotoIndex
 
         cmd.CommandText = $"""
             SELECT path, taken, date_source, lat, lon, place, city, region, country
-            FROM photos {filter} ORDER BY taken DESC LIMIT {Math.Max(1, query.Limit)}
+            FROM photos {filter} ORDER BY taken {(query.OldestFirst ? "ASC" : "DESC")}, path LIMIT {Math.Max(1, query.Limit)}
             """;
         var hits = new List<PhotoHit>();
         using (var r = cmd.ExecuteReader())

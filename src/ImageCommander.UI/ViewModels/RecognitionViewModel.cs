@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -11,11 +12,27 @@ using ImageCommander.Logic.Recognition;
 
 namespace ImageCommander.UI.ViewModels;
 
-public sealed class PhotoHitViewModel(string root, PhotoHit hit)
+public sealed class PhotoHitViewModel(string root, PhotoHit hit, RecognitionViewModel owner) : ObservableObject
 {
     public PhotoHit Hit { get; } = hit;
     public string FullPath { get; } = Path.Combine(root, hit.RelativePath);
     public string RelativePath => Hit.RelativePath;
+    public string FileName => Path.GetFileName(Hit.RelativePath);
+    public bool IsVideo { get; } = RecognitionViewModel.IsVideoFile(hit.RelativePath);
+
+    /// <summary>Picture for the tiles, in the tiles' size. Asked for only while the tile is on screen
+    /// (the list is virtualized), then loaded in the background.</summary>
+    public ImageSource? Thumbnail => IsVideo ? null
+        : owner.Thumbnails.Get(FullPath, owner.TileDecodeSize, () => OnPropertyChanged(nameof(Thumbnail)));
+
+    /// <summary>Small picture for the list with pictures.</summary>
+    public ImageSource? SmallThumbnail => IsVideo ? null
+        : owner.Thumbnails.Get(FullPath, 96, () => OnPropertyChanged(nameof(SmallThumbnail)));
+
+    internal void TileSizeChanged() => OnPropertyChanged(nameof(Thumbnail));
+
+    private bool _isSelected;
+    public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
 
     public string TakenText => Hit.Source == DateSource.FileName && Hit.Taken.TimeOfDay == TimeSpan.Zero
         ? Hit.Taken.ToString("dd.MM.yyyy", CultureInfo.CurrentCulture)
@@ -47,6 +64,12 @@ public sealed class PhotoHitViewModel(string root, PhotoHit hit)
     public string CoordinatesText => Hit.Latitude is { } lat && Hit.Longitude is { } lon
         ? string.Create(CultureInfo.InvariantCulture, $"{lat:0.00000}, {lon:0.00000}")
         : "";
+}
+
+/// <summary>One row of the tile view: the list of rows is virtualized, so only rows on screen exist.</summary>
+public sealed class TileRow(IReadOnlyList<PhotoHitViewModel> items)
+{
+    public IReadOnlyList<PhotoHitViewModel> Items { get; } = items;
 }
 
 /// <summary>An entry of the year or place list. Selecting it applies the filter; it is shown selected
@@ -86,7 +109,11 @@ public sealed class RecognitionViewModel : ObservableObject
             SyncSelection();
             _ = SearchAsync();
         });
+        Thumbnails = new ThumbnailLoader(dispatcher);
+        _tileSize = Math.Clamp(_main.Viewer.TileSize, MinTileSize, MaxTileSize);
+        UpdateDecodeSize();
         OpenFileCommand = new RelayCommand(() => Shell(Selected?.FullPath), () => Selected != null);
+        SelectHitCommand = new RelayCommand<PhotoHitViewModel>(h => { if (h != null) Selected = h; });
         ShowInExplorerCommand = new RelayCommand(() => Explorer($"/select,\"{Selected?.FullPath}\""), () => Selected != null);
         OpenMapCommand = new RelayCommand(OpenMap, () => Selected?.HasLocation == true);
     }
@@ -99,6 +126,9 @@ public sealed class RecognitionViewModel : ObservableObject
     public ICommand OpenFileCommand { get; }
     public ICommand ShowInExplorerCommand { get; }
     public ICommand OpenMapCommand { get; }
+    public ICommand SelectHitCommand { get; }
+
+    internal ThumbnailLoader Thumbnails { get; }
 
     public ObservableCollection<PhotoHitViewModel> Results { get; } = new();
     public ObservableCollection<FilterItem> Years { get; } = new();
@@ -225,10 +255,166 @@ public sealed class RecognitionViewModel : ObservableObject
         get => _selected;
         set
         {
+            var old = _selected;
             if (!Set(ref _selected, value)) return;
+            if (old != null) old.IsSelected = false;
+            if (value != null) value.IsSelected = true;
             CommandManager.InvalidateRequerySuggested();
-            _ = LoadPreviewAsync(value);
+            _ = LoadPreviewAsync(ShowPreview ? value : null);
         }
+    }
+
+    // ---- view options (saved in settings.json) ----------------------------------------------
+
+    public const double MinTileSize = 80, MaxTileSize = 400;
+
+    /// <summary>0 list, 1 list with pictures, 2 tiles.</summary>
+    public int ViewModeIndex
+    {
+        get => _main.Viewer.Mode switch { "List" => 0, "ListWithPictures" => 1, _ => 2 };
+        set
+        {
+            var mode = value switch { 0 => "List", 1 => "ListWithPictures", _ => "Tiles" };
+            if (_main.Viewer.Mode == mode) return;
+            _main.Viewer.Mode = mode;
+            _main.SaveSettings();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsListMode));
+            OnPropertyChanged(nameof(IsListWithPicturesMode));
+            OnPropertyChanged(nameof(IsTileMode));
+        }
+    }
+
+    public bool IsListMode => ViewModeIndex == 0;
+    public bool IsListWithPicturesMode => ViewModeIndex == 1;
+    public bool IsTileMode => ViewModeIndex == 2;
+
+    private double _tileSize;
+    /// <summary>Width of a tile in device-independent pixels.</summary>
+    public double TileSize
+    {
+        get => _tileSize;
+        set
+        {
+            value = Math.Round(Math.Clamp(value, MinTileSize, MaxTileSize));
+            if (!Set(ref _tileSize, value)) return;
+            _main.Viewer.TileSize = value;
+            _main.SaveSettings();
+            OnPropertyChanged(nameof(TileHeight));
+            UpdateDecodeSize();
+            RebuildRows();
+        }
+    }
+
+    /// <summary>Height of a tile including the date below it.</summary>
+    public double TileHeight => TileSize + (ShowCaptions ? 20 : 0);
+
+    public bool ShowCaptions
+    {
+        get => _main.Viewer.ShowCaptions;
+        set
+        {
+            if (_main.Viewer.ShowCaptions == value) return;
+            _main.Viewer.ShowCaptions = value;
+            _main.SaveSettings();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(TileHeight));
+        }
+    }
+
+    /// <summary>The big preview on the right; off leaves more room for the tiles and loads nothing big.</summary>
+    public bool ShowPreview
+    {
+        get => _main.Viewer.ShowPreview;
+        set
+        {
+            if (_main.Viewer.ShowPreview == value) return;
+            _main.Viewer.ShowPreview = value;
+            _main.SaveSettings();
+            OnPropertyChanged();
+            _ = LoadPreviewAsync(value ? Selected : null);
+        }
+    }
+
+    /// <summary>0 newest first, 1 oldest first.</summary>
+    public int SortIndex
+    {
+        get => _main.Viewer.OldestFirst ? 1 : 0;
+        set
+        {
+            bool oldest = value == 1;
+            if (_main.Viewer.OldestFirst == oldest) return;
+            _main.Viewer.OldestFirst = oldest;
+            _main.SaveSettings();
+            OnPropertyChanged();
+            _ = SearchAsync();
+        }
+    }
+
+    private double _dpiScale = 1;
+    /// <summary>Screen scaling (1.5 at 150 %), so thumbnails are decoded sharp enough.</summary>
+    public double DpiScale
+    {
+        get => _dpiScale;
+        set { if (Set(ref _dpiScale, value)) UpdateDecodeSize(); }
+    }
+
+    private int _tileDecodeSize = 192;
+    internal int TileDecodeSize => _tileDecodeSize;
+
+    private void UpdateDecodeSize()
+    {
+        int size = ThumbnailLoader.Bucket(TileSize * DpiScale);
+        if (size == _tileDecodeSize) return;
+        _tileDecodeSize = size;
+        foreach (var hit in Results) hit.TileSizeChanged();
+    }
+
+    private double _tileAreaWidth;
+    /// <summary>Width the tile list has (set by the window); decides how many tiles fit in a row.</summary>
+    public double TileAreaWidth
+    {
+        get => _tileAreaWidth;
+        set { if (Math.Abs(_tileAreaWidth - value) > 0.5) { _tileAreaWidth = value; RebuildRows(); } }
+    }
+
+    public int Columns { get; private set; } = 1;
+
+    private IReadOnlyList<TileRow> _tileRows = [];
+    public IReadOnlyList<TileRow> TileRows { get => _tileRows; private set => Set(ref _tileRows, value); }
+
+    private const double TileMargin = 8; // 4 on each side
+
+    private void RebuildRows()
+    {
+        int columns = Math.Max(1, (int)((TileAreaWidth - SystemParameters.VerticalScrollBarWidth - 4) / (TileSize + TileMargin)));
+        if (columns == Columns && TileRows.Sum(r => r.Items.Count) == Results.Count && TileRows.Count > 0) return;
+        Columns = columns;
+        var rows = new List<TileRow>((Results.Count + columns - 1) / columns);
+        for (int i = 0; i < Results.Count; i += columns)
+            rows.Add(new TileRow(Results.Skip(i).Take(columns).ToList()));
+        TileRows = rows;
+    }
+
+    /// <summary>Row of the tile view that shows the hit, to scroll it into view.</summary>
+    public TileRow? RowOf(PhotoHitViewModel? hit)
+    {
+        if (hit == null) return null;
+        int index = Results.IndexOf(hit);
+        return index < 0 || Columns == 0 || index / Columns >= TileRows.Count ? null : TileRows[index / Columns];
+    }
+
+    /// <summary>Arrow keys in the tile view: steps of one tile or one row.</summary>
+    public void MoveSelection(int step)
+    {
+        if (Results.Count == 0) return;
+        int index = Selected == null ? 0 : Results.IndexOf(Selected) + step;
+        Selected = Results[Math.Clamp(index, 0, Results.Count - 1)];
+    }
+
+    public void SelectEdge(bool last)
+    {
+        if (Results.Count > 0) Selected = last ? Results[^1] : Results[0];
     }
 
     private ImageSource? _preview;
@@ -383,14 +569,17 @@ public sealed class RecognitionViewModel : ObservableObject
         }
 
         var root = _main.DestinationRoot;
-        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId);
+        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId, _main.Viewer.OldestFirst);
         try
         {
             var (hits, total) = await Task.Run(() => new PhotoIndex(db).Search(query));
+            Selected = null;
             Results.Clear();
-            foreach (var h in hits) Results.Add(new PhotoHitViewModel(root, h));
+            foreach (var h in hits) Results.Add(new PhotoHitViewModel(root, h, this));
+            TileRows = [];
+            RebuildRows();
             ResultText = total == 0 ? $"Keine Treffer {ScopeText}."
-                : total > hits.Count ? $"{total:N0} Treffer {ScopeText}, die neuesten {hits.Count:N0} werden angezeigt."
+                : total > hits.Count ? $"{total:N0} Treffer {ScopeText}, die {(query.OldestFirst ? "ältesten" : "neuesten")} {hits.Count:N0} werden angezeigt."
                 : $"{total:N0} Treffer {ScopeText}";
             Selected = Results.FirstOrDefault();
         }
@@ -426,7 +615,7 @@ public sealed class RecognitionViewModel : ObservableObject
         IsBusy = true;
         Progress = 0;
         Status = "Suche Dateien…";
-        _main.Log($"Erkennung: Analyse gestartet{(automatic ? " (nach Synch)" : "")}.");
+        _main.Log($"Bilder: Analyse gestartet{(automatic ? " (nach Synch)" : "")}.");
 
         try
         {
@@ -434,7 +623,7 @@ public sealed class RecognitionViewModel : ObservableObject
             var result = await Task.Run(() => PhotoIndexer.Run(
                 new PhotoIndex(db), root, includeVideos, geocoder,
                 progress: p => _dispatcher.BeginInvoke(() => ShowProgress(p)),
-                log: m => _main.Log($"Erkennung: {m}"),
+                log: m => _main.Log($"Bilder: {m}"),
                 ct: cts.Token));
 
             var counts = $"{result.Files:N0} Dateien, {result.Read:N0} neu gelesen, {result.Unchanged:N0} unverändert"
@@ -442,12 +631,12 @@ public sealed class RecognitionViewModel : ObservableObject
                 + (result.Removed > 0 ? $", {result.Removed:N0} entfernt" : "")
                 + (result.Failed > 0 ? $", {result.Failed:N0} nicht lesbar" : "");
             Status = result.Completed ? $"Fertig. {counts}." : $"{result.Error}. {counts}. Bereits Gelesenes ist gespeichert.";
-            _main.Log($"Erkennung: {Status}");
+            _main.Log($"Bilder: {Status}");
         }
         catch (Exception ex)
         {
             Status = $"Fehler: {ex.Message}";
-            _main.Log($"Erkennung: {Status}");
+            _main.Log($"Bilder: {Status}");
         }
         finally
         {
@@ -474,7 +663,7 @@ public sealed class RecognitionViewModel : ObservableObject
         using var cts = new CancellationTokenSource();
         _cts = cts;
         IsBusy = true;
-        _main.Log($"Erkennung: Lade Ortsdaten von {GeoNamesGeocoder.CitiesUrl}");
+        _main.Log($"Bilder: Lade Ortsdaten von {GeoNamesGeocoder.CitiesUrl}");
         try
         {
             await GeoNamesGeocoder.DownloadAsync(_geoDirectory,
@@ -492,7 +681,7 @@ public sealed class RecognitionViewModel : ObservableObject
             {
                 Status = "Ortsdaten geladen.";
             }
-            _main.Log($"Erkennung: {Status}");
+            _main.Log($"Bilder: {Status}");
         }
         catch (OperationCanceledException)
         {
@@ -501,7 +690,7 @@ public sealed class RecognitionViewModel : ObservableObject
         catch (Exception ex)
         {
             Status = $"Ortsdaten konnten nicht geladen werden: {ex.Message}";
-            _main.Log($"Erkennung: {Status}");
+            _main.Log($"Bilder: {Status}");
         }
         finally
         {
@@ -524,6 +713,8 @@ public sealed class RecognitionViewModel : ObservableObject
 
     private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".3gp", ".mov", ".mkv", ".webm" };
 
+    internal static bool IsVideoFile(string path) => VideoExtensions.Contains(Path.GetExtension(path));
+
     private async Task LoadPreviewAsync(PhotoHitViewModel? hit)
     {
         var version = ++_previewVersion;
@@ -536,42 +727,13 @@ public sealed class RecognitionViewModel : ObservableObject
 
         try
         {
-            var image = await Task.Run(() => LoadImage(hit.FullPath, 900));
+            var image = await Task.Run(() => ThumbnailLoader.LoadUpright(hit.FullPath, 900));
             if (version == _previewVersion) Preview = image;
         }
         catch (Exception)
         {
             if (version == _previewVersion) PreviewNote = "Keine Vorschau möglich. Doppelklick zum Öffnen.";
         }
-    }
-
-    /// <summary>Decodes a downscaled copy and turns it upright according to the EXIF orientation.</summary>
-    private static BitmapSource LoadImage(string path, int maxSize)
-    {
-        int orientation = 1;
-        try
-        {
-            using var s = File.OpenRead(path);
-            var decoder = BitmapDecoder.Create(s, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-            if (decoder.Frames[0].Metadata is BitmapMetadata meta && meta.ContainsQuery("System.Photo.Orientation"))
-                orientation = Convert.ToInt32(meta.GetQuery("System.Photo.Orientation"));
-        }
-        catch (Exception ex) when (ex is not IOException) { /* no readable orientation: show as stored */ }
-
-        var bmp = new BitmapImage();
-        bmp.BeginInit();
-        bmp.UriSource = new Uri(path);
-        bmp.DecodePixelWidth = maxSize;
-        bmp.CacheOption = BitmapCacheOption.OnLoad;
-        bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-        bmp.EndInit();
-        bmp.Freeze();
-
-        double angle = orientation switch { 3 => 180, 6 => 90, 8 => 270, _ => 0 };
-        if (angle == 0) return bmp;
-        var rotated = new TransformedBitmap(bmp, new RotateTransform(angle));
-        rotated.Freeze();
-        return rotated;
     }
 
     private void OpenMap()

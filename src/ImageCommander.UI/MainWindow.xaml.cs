@@ -1,7 +1,9 @@
 ﻿using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using ImageCommander.UI.ViewModels;
 
 namespace ImageCommander.UI;
@@ -28,7 +30,78 @@ public partial class MainWindow : Window
 
         _vm.RecognitionRequested += () => RecognitionTab.IsSelected = true;
 
-        Loaded += (_, _) => _vm.Start();
+        _vm.Recognition.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(RecognitionViewModel.Selected) && _vm.Recognition.IsTileMode
+                && _vm.Recognition.RowOf(_vm.Recognition.Selected) is { } row)
+                TileList.ScrollIntoView(row);
+            else if (e.PropertyName == nameof(RecognitionViewModel.ShowPreview))
+                ShowPreviewColumn(_vm.Recognition.ShowPreview);
+        };
+        ShowPreviewColumn(_vm.Recognition.ShowPreview);
+
+        Loaded += (_, _) =>
+        {
+            _vm.Recognition.DpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            _vm.Start();
+        };
+        DpiChanged += (_, e) => _vm.Recognition.DpiScale = e.NewDpi.DpiScaleX;
+    }
+
+    // ---- Bilder ansehen ---------------------------------------------------------------------
+
+    private GridLength _previewWidth = new(300);
+
+    /// <summary>Hides the preview column (and its splitter) so the pictures get the room; remembers its width.</summary>
+    private void ShowPreviewColumn(bool show)
+    {
+        if (show)
+        {
+            PreviewColumn.MinWidth = 160;
+            PreviewColumn.Width = _previewWidth;
+            PreviewSplitterColumn.Width = new GridLength(10);
+        }
+        else
+        {
+            if (PreviewColumn.Width.Value > 0) _previewWidth = PreviewColumn.Width;
+            PreviewColumn.MinWidth = 0;
+            PreviewColumn.Width = new GridLength(0);
+            PreviewSplitterColumn.Width = new GridLength(0);
+        }
+    }
+
+    private void TileList_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        _vm.Recognition.TileAreaWidth = e.NewSize.Width;
+
+    /// <summary>A click on a tile is handled by the tile; give the list the keyboard for the arrow keys.</summary>
+    private void TileList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) => TileList.Focus();
+
+    /// <summary>Arrow keys move between tiles, Enter opens the picture.</summary>
+    private void TileList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var r = _vm.Recognition;
+        switch (e.Key)
+        {
+            case Key.Left: r.MoveSelection(-1); break;
+            case Key.Right: r.MoveSelection(1); break;
+            case Key.Up: r.MoveSelection(-r.Columns); break;
+            case Key.Down: r.MoveSelection(r.Columns); break;
+            case Key.PageUp: r.MoveSelection(-r.Columns * Math.Max(1, (int)(TileList.ActualHeight / r.TileHeight))); break;
+            case Key.PageDown: r.MoveSelection(r.Columns * Math.Max(1, (int)(TileList.ActualHeight / r.TileHeight))); break;
+            case Key.Home: r.SelectEdge(last: false); break;
+            case Key.End: r.SelectEdge(last: true); break;
+            case Key.Enter: r.OpenFileCommand.Execute(null); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    /// <summary>Ctrl + mouse wheel makes the tiles bigger or smaller.</summary>
+    private void TileList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        _vm.Recognition.TileSize += e.Delta > 0 ? 20 : -20;
+        e.Handled = true;
     }
 
     protected override void OnSourceInitialized(EventArgs e)

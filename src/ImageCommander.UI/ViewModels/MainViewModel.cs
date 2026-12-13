@@ -26,7 +26,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public PeopleViewModel People { get; }
     public SettingsViewModel Settings { get; }
 
-    /// <summary>The Personen tab asks to show the Erkennung tab (with a person filter set).</summary>
+    /// <summary>The Personen tab asks to show the Bilder ansehen tab (with a person filter set).</summary>
     public event Action? RecognitionRequested;
 
     public void ShowRecognition() => RecognitionRequested?.Invoke();
@@ -108,6 +108,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool HasNoPhones => Phones.Count == 0;
+
+    /// <summary>Saved view options of "Bilder ansehen"; changes are saved with <see cref="SaveSettings"/>.</summary>
+    internal ViewerSettings Viewer => _settings.Viewer ??= new ViewerSettings();
 
     internal void SaveSettings()
     {

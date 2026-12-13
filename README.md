@@ -5,7 +5,7 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 - **Synch** copies new pictures from Android phones into year folders as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
 - **Ausrichtung** finds pictures stored sideways and turns them upright.
-- **Erkennung** makes the archive searchable by place and time, with picture preview and video playback.
+- **Bilder ansehen** makes the archive searchable by place, time and person, shown as a list or as picture tiles, with preview and video playback.
 - **Personen** finds the faces in the pictures, groups them, and lets you name people to search by person.
 - **Einstellungen** hides every picture showing chosen people.
 
@@ -55,7 +55,7 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
 - Faces found in the picture, and their names, move with it to the new content (`_photo-index.db`), so a turned
   picture is not scanned again and keeps its people.
 
-## Erkennung
+## Bilder ansehen
 
 - **Fotos analysieren** reads the capture time (camera EXIF / video creation time, else the date in the file name,
   else the file date) and the GPS position of every picture and video. Later runs read only new or changed files;
@@ -65,6 +65,14 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
 - **Search**: place, city, state, country (local or English name, or country code) or part of the file name, plus an
   optional date range. Without dates the search covers all years. The year, place and person lists on the left apply
   a filter with one click; the selected entry always shows the active filter.
+- **Ansicht**: **Liste** (text only), **Liste mit Bildern** (a small picture per row) or **Kacheln** (a grid of
+  pictures; the slider or Ctrl + mouse wheel sets their size, 80–400 px). Also **Neueste/Älteste zuerst**,
+  **Datum unter Bildern** and **Vorschau rechts** (off gives the tiles the whole width). The choices are saved.
+  In the tiles, arrow keys, Page Up/Down, Home/End move the selection; Enter or a double click opens the picture.
+- **Fast with many pictures**: list and tiles are virtualized (only rows on screen exist; the tiles are laid out as
+  rows of as many pictures as fit), and only those load their picture. Pictures are decoded in the background,
+  scaled down while decoding (or from the thumbnail the camera stored in the file), newest request first, so fast
+  scrolling does not queue up pictures no longer on screen; the last ~200 MB of decoded pictures stay in memory.
 - **Preview**: pictures are shown upright (EXIF orientation); videos play in place with an embedded VLC
   (play/pause, seek, mute). **Karte** opens the position in OpenStreetMap.
 
@@ -88,12 +96,12 @@ Everything runs on this PC; no picture leaves it.
   for that person (blue border, "zu prüfen") until you **Bestätigen** them. **Nicht diese Person** removes a face
   and keeps it from being suggested for that person again; **Ignorieren** hides the selected faces (strangers, misdetections). For a person, click faces (Ctrl or Shift
   for several) to act on just those.
-- **Fotos zeigen** opens the person's pictures in Erkennung, where the person combines with place and time.
+- **Fotos zeigen** opens the person's pictures in Bilder ansehen, where the person combines with place and time.
 
 ## Einstellungen
 
 **Ausgeblendete Personen** lists every named person. Tick a person and no picture showing them appears anywhere
-in the app: not in the Erkennung search and preview, not among the faces and groups in Personen (faces of other
+in the app: not in the search, tiles and preview of Bilder ansehen, not among the faces and groups in Personen (faces of other
 people from those pictures included), not as a preview in Ausrichtung (the row stays, so the picture can still be
 turned, but shows "ausgeblendet"), and they are not counted in the year, place and person lists. Only confirmed
 faces count: a picture merely suggested for the person stays visible until the suggestion is confirmed. Hidden people
@@ -152,12 +160,13 @@ src/
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
   ImageCommander.UI/               WPF app (MVVM without framework)
-    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Erkennung, Personen, Einstellungen
+    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Bilder ansehen, Personen, Einstellungen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch
       DuplicatesViewModel.cs       Duplikate tab
-      RecognitionViewModel.cs      Erkennung tab: analysis, search, lists, preview
+      RecognitionViewModel.cs      Bilder ansehen tab: analysis, search, lists, view options, tiles, preview
+      ThumbnailLoader.cs           background picture decoding with memory cache
       PeopleViewModel.cs           Personen tab: face search, groups, naming
       SettingsViewModel.cs         Einstellungen tab: hidden people
       Mvvm.cs                      ObservableObject, RelayCommand
@@ -177,15 +186,15 @@ only the 64-bit VLC is shipped, about 110 MB).
 
 Recognition was planned in three steps, all running locally (no cloud, the photos stay on the PC):
 
-1. ~~Time and place~~ (done: Erkennung tab)
+1. ~~Time and place~~ (done: Bilder ansehen tab)
 2. ~~People~~ (done: Personen tab)
 3. **Content search** (optional): search by what is in the picture ("beach", "dog", "snow") with a local CLIP model.
 
 Smaller open points:
 
 - State names come in English from GeoNames ("Lower Saxony"); could be translated via GeoNames' alternate names.
-- The Synch tab is in English, Duplikate and Erkennung in German; pick one language.
-- Search results show at most 5,000 hits as a list; a thumbnail grid would make browsing easier.
+- The Synch tab is in English, Duplikate and Bilder ansehen in German; pick one language.
+- Search results show at most 5,000 hits; videos have no picture in the tiles yet (only a video sign).
 - The duplicate list has no delete action yet (only **Zeigen** in Explorer).
 
 ## Build
