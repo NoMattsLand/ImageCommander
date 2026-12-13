@@ -51,6 +51,8 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
 - The new file is written next to the old one, checked, and only then replaces it. File dates are kept.
 - Turning changes the CRC and size. `_crc-index.json` keeps the old CRC and size with the file
   (`OriginalCrc`, `OriginalSize`), so the sync still recognises the phone's original and does not copy it again.
+- Faces found in the picture, and their names, move with it to the new content (`_photo-index.db`), so a turned
+  picture is not scanned again and keeps its people.
 
 ## Erkennung
 

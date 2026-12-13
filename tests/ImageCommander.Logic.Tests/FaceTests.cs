@@ -275,6 +275,65 @@ public sealed class FaceTests : IDisposable
         Assert.Equal((1, 3), (index.FaceStatistics().Faces, index.FaceStatistics().Ignored));
     }
 
+    /// <summary>Rewrites a picture the way Ausrichtung does (new content, same view, file time kept)
+    /// and tells the index.</summary>
+    private void Rewrite(PhotoIndex index, string relative, string newContent)
+    {
+        var path = Path.Combine(_root, relative);
+        var old = File.ReadAllBytes(path);
+        var time = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, newContent);
+        File.SetLastWriteTimeUtc(path, time);
+        var now = File.ReadAllBytes(path);
+        index.ContentRewritten(relative, CrcIndex.Format(Crc32.HashToUInt32(old)), old.Length,
+            CrcIndex.Format(Crc32.HashToUInt32(now)), now.Length, time);
+    }
+
+    [Fact]
+    public void Turned_picture_keeps_its_named_faces_without_a_new_scan()
+    {
+        Write(@"2024\side.jpg", "person1 sideways");
+        var index = Index();
+        PhotoIndexer.Run(index, _root, false, null);
+        var analyzer = new FakeAnalyzer();
+        FaceIndexer.Run(index, _root, analyzer, null);
+        long julia = index.NameFaces([index.FaceVectors().Single().Id], "Julia");
+
+        Rewrite(index, @"2024\side.jpg", "person1 upright!!");
+        var photos = PhotoIndexer.Run(index, _root, false, null);
+        var faces = FaceIndexer.Run(index, _root, analyzer, null);
+
+        Assert.Equal((0, 1), (photos.Read, photos.Unchanged));       // index entry already up to date
+        Assert.Equal((0, 1), (faces.Scanned, faces.AlreadyScanned)); // not scanned again
+        Assert.Equal(1, analyzer.Calls);
+        Assert.Equal(1, index.Search(new PhotoQuery(PersonId: julia)).Total);
+        Assert.Equal((1, 1), (index.FaceStatistics().Faces, index.FaceStatistics().WithPerson));
+    }
+
+    [Fact]
+    public void Turned_picture_with_a_copy_keeps_the_faces_for_both()
+    {
+        Write(@"2024\side.jpg", "person1 sideways");
+        Write(@"2024\side copy.jpg", "person1 sideways");
+        var index = Index();
+        PhotoIndexer.Run(index, _root, false, null);
+        FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+        var face = index.FaceVectors().Single().Id;
+        index.NameFaces([face], "Julia");
+        long tom = index.NameFaces([face], "Tom");
+        index.RemoveFromPerson([face]); // "not Tom" must survive the copy too
+        long julia = index.NameFaces([face], "Julia");
+
+        Rewrite(index, @"2024\side.jpg", "person1 upright!!");
+        PhotoIndexer.Run(index, _root, false, null);
+        var faces = FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+
+        Assert.Equal(0, faces.Scanned);
+        Assert.Equal(2, index.Search(new PhotoQuery(PersonId: julia)).Total);
+        Assert.Equal(2, index.FaceStatistics().Faces);
+        Assert.Equal(2, index.Rejections().Count(r => r.PersonId == tom));
+    }
+
     // ---- real models (only if downloaded on this PC) ----------------------------------------
 
     [Fact]

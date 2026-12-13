@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using ImageCommander.Logic.Alignment;
 using ImageCommander.Logic.Duplicates;
 using ImageCommander.Logic.Import;
+using ImageCommander.Logic.Recognition;
 
 namespace ImageCommander.UI.ViewModels;
 
@@ -241,6 +242,7 @@ public sealed class AlignmentViewModel : ObservableObject
                 try
                 {
                     var r = await Task.Run(() => Orientation.Fix(root, item.RelativePath, index, allowReencode));
+                    await Task.Run(() => KeepFaces(root, r));
                     item.IsFixed = true;
                     item.Result = r.Lossless ? "Gedreht (verlustfrei)." : "Gedreht (neu komprimiert, Qualität 95).";
                     ok++;
@@ -283,6 +285,24 @@ public sealed class AlignmentViewModel : ObservableObject
             UpdateSummary();
         }
         if (ok > 0) _main.Recognition.StartIndex(automatic: true); // sizes changed: refresh the photo index
+    }
+
+    /// <summary>The turned picture shows the same upright view, so its faces and names move to its new content
+    /// instead of being found again without names.</summary>
+    private void KeepFaces(string root, OrientationFixResult r)
+    {
+        var db = Path.Combine(root, PhotoIndex.FileName);
+        if (!File.Exists(db)) return;
+        try
+        {
+            new PhotoIndex(db).ContentRewritten(r.RelativePath, r.OldCrc, r.OldSize, r.NewCrc, r.NewSize,
+                File.GetLastWriteTimeUtc(Path.Combine(root, r.RelativePath)));
+        }
+        catch (Exception ex)
+        {
+            // The picture is turned either way; at worst its faces are found again without names.
+            _main.Log($"Ausrichtung: Gesichter von {r.RelativePath} nicht übernommen: {ex.Message}");
+        }
     }
 
     private void UpdateSummary()

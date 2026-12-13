@@ -167,6 +167,83 @@ public sealed partial class PhotoIndex
         tx.Commit();
     }
 
+    /// <summary>
+    /// The app rewrote a picture without changing what it shows (e.g. turned it upright, which leaves the upright
+    /// view and so the face positions as they were). Its faces, names included, follow it to the new content, and
+    /// its index entry gets the new content key, size and file time, so it is not read or scanned again.
+    /// If another file still has the old content (a copy), the faces are copied instead of moved.
+    /// </summary>
+    public void ContentRewritten(string relativePath, string oldCrc, long oldSize, string newCrc, long newSize, DateTime modifiedUtc)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        SqliteCommand Command(string sql)
+        {
+            var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$path", relativePath);
+            cmd.Parameters.AddWithValue("$old", oldCrc);
+            cmd.Parameters.AddWithValue("$oldSize", oldSize);
+            cmd.Parameters.AddWithValue("$new", newCrc);
+            cmd.Parameters.AddWithValue("$newSize", newSize);
+            cmd.Parameters.AddWithValue("$modified", modifiedUtc.Ticks);
+            return cmd;
+        }
+
+        // A copy whose content key is not known yet (NULL) may still have the old content: keep the faces for it.
+        bool copyExists;
+        using (var cmd = Command("""
+            SELECT COUNT(*) FROM photos WHERE path <> $path AND size = $oldSize AND (crc = $old OR crc IS NULL)
+            """))
+            copyExists = Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+
+        if (!copyExists)
+        {
+            using var move = Command("""
+                UPDATE faces SET crc = $new, size = $newSize WHERE crc = $old AND size = $oldSize;
+                UPDATE OR REPLACE face_scans SET crc = $new, size = $newSize WHERE crc = $old AND size = $oldSize;
+                """);
+            move.ExecuteNonQuery();
+        }
+        else
+        {
+            var ids = new List<long>();
+            using (var select = Command("SELECT id FROM faces WHERE crc = $old AND size = $oldSize"))
+            using (var r = select.ExecuteReader())
+                while (r.Read()) ids.Add(r.GetInt64(0));
+
+            using var copy = Command("""
+                INSERT INTO faces (crc, size, x, y, w, h, score, embedding, thumb, person_id, confirmed, cluster, ignored)
+                    SELECT $new, $newSize, x, y, w, h, score, embedding, thumb, person_id, confirmed, cluster, ignored
+                    FROM faces WHERE id = $id;
+                SELECT last_insert_rowid();
+                """);
+            var id = AddParameter(copy, "$id");
+            using var reject = Command("""
+                INSERT INTO face_rejections (face_id, person_id) SELECT $copy, person_id FROM face_rejections WHERE face_id = $id
+                """);
+            var rejectId = AddParameter(reject, "$id");
+            var rejectCopy = AddParameter(reject, "$copy");
+            foreach (var f in ids)
+            {
+                id.Value = f;
+                rejectId.Value = f;
+                rejectCopy.Value = Convert.ToInt64(copy.ExecuteScalar());
+                reject.ExecuteNonQuery();
+            }
+            using var scan = Command("""
+                INSERT OR REPLACE INTO face_scans (crc, size, faces, model)
+                    SELECT $new, $newSize, faces, model FROM face_scans WHERE crc = $old AND size = $oldSize
+                """);
+            scan.ExecuteNonQuery();
+        }
+
+        using (var photo = Command("UPDATE photos SET crc = $new, size = $newSize, modified = $modified WHERE path = $path"))
+            photo.ExecuteNonQuery();
+        tx.Commit();
+    }
+
     // ---- grouping -------------------------------------------------------------------------
 
     /// <summary>Fingerprints of all faces that are not ignored.</summary>
