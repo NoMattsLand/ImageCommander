@@ -4,6 +4,7 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 
 - **Synch** copies new pictures from Android phones into year folders as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
+- **Ausrichtung** finds pictures stored sideways and turns them upright.
 - **Erkennung** makes the archive searchable by place and time, with picture preview and video playback.
 - **Personen** finds the faces in the pictures, groups them, and lets you name people to search by person.
 
@@ -36,6 +37,20 @@ How copies stay safe:
 CRCs are cached and only recomputed for new or changed files. Every name of a duplicate group is kept, even after
 you delete a copy, so the sync does not bring the deleted copy back. Nothing is deleted automatically;
 **Zeigen** opens the file in Explorer.
+
+## Ausrichtung
+
+**Bilder suchen** lists every JPEG whose pixels are stored sideways or upside down and only appear upright because
+of the EXIF orientation tag. Programs that ignore the tag (TVs, old viewers, some websites) show them sideways.
+Each entry shows the picture as stored and as it will look. **Ausrichtung korrigieren** turns one picture;
+**Verlustfrei korrigieren** turns all pictures that can be turned without quality loss and leaves the rest alone;
+**Neu komprimiert korrigieren** turns the rest. Turning sets the tag to upright:
+
+- 90° and 180° turns of pictures whose size is a multiple of 16 pixels are lossless. All others (sizes like
+  4032×2268, mirrored pictures) are decoded and saved again at JPEG quality 95, which is often much larger.
+- The new file is written next to the old one, checked, and only then replaces it. File dates are kept.
+- Turning changes the CRC and size. `_crc-index.json` keeps the old CRC and size with the file
+  (`OriginalCrc`, `OriginalSize`), so the sync still recognises the phone's original and does not copy it again.
 
 ## Erkennung
 
@@ -97,6 +112,8 @@ src/
       MediaFiles.cs                which extensions are pictures / videos
       ImportLedger.cs              per-phone record of imported files
       YearResolver.cs              date from file names (FileNameDate) and target year
+    Alignment/
+      Orientation.cs               finds pictures stored sideways, turns them upright
     Duplicates/
       CrcIndex.cs                  _crc-index.json: CRC cache and duplicate groups
       DuplicateScanner.cs          scans the archive and finds duplicate groups
@@ -118,7 +135,7 @@ src/
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
   ImageCommander.UI/               WPF app (MVVM without framework)
-    MainWindow.xaml                left tab navigation with Synch, Duplikate, Erkennung, Personen
+    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Erkennung, Personen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch

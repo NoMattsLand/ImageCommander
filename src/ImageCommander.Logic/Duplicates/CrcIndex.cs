@@ -9,6 +9,11 @@ public sealed class CrcEntry
     public long Size { get; set; }
     public DateTime ModifiedUtc { get; set; }
     public string Crc { get; set; } = "";
+
+    /// <summary>CRC and size the file had before the app rewrote it (e.g. turned upright). The phone still has
+    /// the file with this content, so sync must treat it as already in the archive.</summary>
+    public string? OriginalCrc { get; set; }
+    public long? OriginalSize { get; set; }
 }
 
 /// <summary>Files with the same content. Kept even after you delete some of them, so sync knows
@@ -110,10 +115,39 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            _data.Files[relativePath] = new CrcEntry { Size = size, ModifiedUtc = modifiedUtc, Crc = crc };
+            _data.Files.TryGetValue(relativePath, out var old);
+            _data.Files[relativePath] = new CrcEntry
+            {
+                Size = size, ModifiedUtc = modifiedUtc, Crc = crc,
+                OriginalCrc = old?.OriginalCrc, OriginalSize = old?.OriginalSize, // survives later edits of the file
+            };
             _byContent = null;
             _dirty = true;
         }
+    }
+
+    /// <summary>The app rewrote a file (e.g. turned it upright): stores the new CRC and remembers the content it had
+    /// before, so the original on the phone is still recognised. A file rewritten twice keeps its first original.</summary>
+    public void SetRewritten(string relativePath, string originalCrc, long originalSize, long size, DateTime modifiedUtc, string crc)
+    {
+        lock (_gate)
+        {
+            _data.Files.TryGetValue(relativePath, out var old);
+            _data.Files[relativePath] = new CrcEntry
+            {
+                Size = size, ModifiedUtc = modifiedUtc, Crc = crc,
+                OriginalCrc = old?.OriginalCrc ?? originalCrc,
+                OriginalSize = old?.OriginalSize ?? originalSize,
+            };
+            _byContent = null;
+            _dirty = true;
+        }
+    }
+
+    /// <summary>Size the file had before the app rewrote it, or null if it was never rewritten.</summary>
+    public long? OriginalSizeOf(string relativePath)
+    {
+        lock (_gate) return _data.Files.TryGetValue(relativePath, out var e) ? e.OriginalSize : null;
     }
 
     /// <summary>Drops CRCs of files that no longer exist. Duplicate groups are kept.</summary>
@@ -128,15 +162,20 @@ public sealed class CrcIndex
         }
     }
 
-    /// <summary>Archive files (relative paths) with this content that still exist.</summary>
+    /// <summary>Archive files (relative paths) with this content that still exist, including files that had
+    /// this content before the app rewrote them.</summary>
     public IReadOnlyList<string> FindByContent(string crc, long size)
     {
         List<string>? paths;
         lock (_gate)
         {
             _byContent ??= _data.Files
-                .GroupBy(kv => (kv.Value.Crc, kv.Value.Size))
-                .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList());
+                .Select(kv => (Key: (kv.Value.Crc, kv.Value.Size), Path: kv.Key))
+                .Concat(_data.Files
+                    .Where(kv => kv.Value.OriginalCrc != null && kv.Value.OriginalSize != null)
+                    .Select(kv => (Key: (kv.Value.OriginalCrc!, kv.Value.OriginalSize!.Value), Path: kv.Key)))
+                .GroupBy(e => e.Key)
+                .ToDictionary(g => g.Key, g => g.Select(e => e.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
             if (!_byContent.TryGetValue((crc, size), out paths)) return [];
             paths = paths.ToList();
         }

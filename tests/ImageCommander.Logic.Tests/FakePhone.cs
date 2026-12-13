@@ -19,6 +19,9 @@ internal sealed class FakePhone : IPhoneConnection
         _files[PhonePath.Combine(root ?? Roots[0], relativePath)] = (data, modified ?? new DateTime(2025, 6, 1));
     }
 
+    public void AddData(string relativePath, byte[] data, DateTime? modified = null) =>
+        _files[PhonePath.Combine(Roots[0], relativePath)] = (data, modified ?? new DateTime(2025, 6, 1));
+
     public IReadOnlyList<string> GetStorageRoots() => Alive ? Roots : throw new IOException("gone");
 
     public bool DirectoryExists(string path) =>

@@ -21,6 +21,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<PhoneViewModel> Phones { get; } = new();
     public ObservableCollection<string> LogLines { get; } = new();
     public DuplicatesViewModel Duplicates { get; }
+    public AlignmentViewModel Alignment { get; }
     public RecognitionViewModel Recognition { get; }
     public PeopleViewModel People { get; }
 
@@ -47,6 +48,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         Duplicates = new DuplicatesViewModel(this, dispatcher);
+        Alignment = new AlignmentViewModel(this, dispatcher);
         Recognition = new RecognitionViewModel(this, dispatcher);
         People = new PeopleViewModel(this, dispatcher);
         BrowseCommand = new RelayCommand(Browse);
@@ -75,7 +77,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DestinationRoot
     {
         get => _settings.DestinationRoot;
-        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); } }
+        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); Alignment.Reset(); } }
     }
 
     public bool AutoImport
@@ -362,6 +364,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await Task.WhenAll(
             Task.WhenAny(Task.WhenAll(running), Task.Delay(TimeSpan.FromSeconds(15))),
             Duplicates.StopAsync(),
+            Alignment.StopAsync(),
             Recognition.StopAsync(),
             People.StopAsync());
     }

@@ -203,7 +203,7 @@ public sealed class PhoneImporter
             Directory.CreateDirectory(yearDir);
             lock (DestinationGate)
             {
-                if (FindSameFile(yearDir, file) is { } existing)
+                if (FindSameFile(yearDir, file, options.CrcIndex) is { } existing)
                 {
                     ledger.Add(c.RelativePath, file.Length);
                     state.AlreadyPresent++;
@@ -242,7 +242,7 @@ public sealed class PhoneImporter
                 string finalPath;
                 lock (DestinationGate)
                 {
-                    if (FindSameFile(yearDir, file) is { } existing)
+                    if (FindSameFile(yearDir, file, options.CrcIndex) is { } existing)
                     {
                         // The other phone just imported the same picture.
                         DeleteQuietly(partial);
@@ -368,8 +368,9 @@ public sealed class PhoneImporter
         }
     }
 
-    /// <summary>A file in the year folder with the same name (or the same name with a " (n)" suffix) and size.</summary>
-    internal static string? FindSameFile(string yearDir, PhoneFile file)
+    /// <summary>A file in the year folder with the same name (or the same name with a " (n)" suffix) and size,
+    /// or one that had this size before the app rewrote it (e.g. turned it upright).</summary>
+    internal static string? FindSameFile(string yearDir, PhoneFile file, CrcIndex? index = null)
     {
         foreach (var candidate in NameVariants(file.Name).Take(50))
         {
@@ -377,6 +378,7 @@ public sealed class PhoneImporter
             var info = new FileInfo(path);
             if (!info.Exists) return null; // variants are used in order; the first gap ends the chain
             if (file.Length <= 0 || info.Length == file.Length) return path;
+            if (index != null && index.OriginalSizeOf(Path.GetRelativePath(index.Root, path)) == file.Length) return path;
         }
         return null;
     }

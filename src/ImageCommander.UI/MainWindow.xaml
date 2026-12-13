@@ -329,6 +329,101 @@
             </Grid>
         </TabItem>
 
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7AD;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Ausrichtung" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Alignment}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="NICHT AUFRECHT GESPEICHERTE BILDER" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                            <Button DockPanel.Dock="Right" Content="{Binding FixReencodeLabel}" Command="{Binding FixReencodeCommand}"
+                                    ToolTip="Dreht die übrigen Bilder, indem sie neu gespeichert werden (JPEG-Qualität 95). Die Dateien werden oft deutlich größer." />
+                            <Button DockPanel.Dock="Right" Content="{Binding FixLosslessLabel}" Command="{Binding FixLosslessCommand}"
+                                    ToolTip="Dreht nur Bilder, die ohne Qualitätsverlust gedreht werden können. Alle anderen bleiben unverändert." />
+                            <Button DockPanel.Dock="Right" Content="Bilder suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold" />
+                            <TextBox Text="{Binding Root, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0">
+                            Findet JPEGs, die gedreht gespeichert sind und nur durch die EXIF-Ausrichtung aufrecht erscheinen.
+                            Programme, die diese Angabe nicht beachten (Fernseher, ältere Programme, manche Webseiten), zeigen sie seitlich.
+                            <Run FontWeight="SemiBold" Text="Ausrichtung korrigieren" /> dreht die Bildpunkte und setzt die Angabe auf aufrecht;
+                            Dateidatum bleibt erhalten. Die alte CRC bleibt in _crc-index.json, damit der Synch das Original vom Handy nicht erneut kopiert.
+                        </TextBlock>
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#505050" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Row="1" Text="{Binding Summary}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,6" />
+
+                <ListBox Grid.Row="2" ItemsSource="{Binding Pictures}" Background="Transparent" BorderThickness="0"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8" Padding="10">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,14,0">
+                                        <StackPanel Width="170">
+                                            <Border Height="170" Background="#F2F2F2">
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160" />
+                                            </Border>
+                                            <TextBlock Text="gespeichert" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
+                                        </StackPanel>
+                                        <TextBlock Text="&#xE72A;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="8,0" Foreground="#808080" />
+                                        <StackPanel Width="170">
+                                            <Border Height="170" Background="#F2F2F2">
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160"
+                                                       LayoutTransform="{Binding UprightTransform}" />
+                                            </Border>
+                                            <TextBlock Text="danach" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding RelativePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Action}" Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding Details}" Foreground="#808080" FontSize="11.5" Margin="0,2,0,8" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Ausrichtung korrigieren" Command="{Binding FixCommand}" />
+                                            <Button Content="Zeigen" Command="{Binding ShowCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Result}" Foreground="#2E7D32" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </TabItem>
+
         <TabItem x:Name="RecognitionTab">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal">

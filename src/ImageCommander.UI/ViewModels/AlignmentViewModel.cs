@@ -1,0 +1,303 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using ImageCommander.Logic.Alignment;
+using ImageCommander.Logic.Duplicates;
+using ImageCommander.Logic.Import;
+
+namespace ImageCommander.UI.ViewModels;
+
+/// <summary>One picture that is stored sideways, with a preview of how it is stored and how it will look.</summary>
+public sealed class RotatedPictureViewModel : ObservableObject
+{
+    private readonly AlignmentViewModel _owner;
+    private bool _thumbnailRequested;
+
+    public RotatedPictureViewModel(AlignmentViewModel owner, string root, RotatedPicture picture)
+    {
+        _owner = owner;
+        Picture = picture;
+        FullPath = Path.Combine(root, picture.RelativePath);
+        FixCommand = new RelayCommand(() => _ = _owner.FixAsync([this], allowReencode: true), () => !_owner.IsBusy && !IsFixed);
+        ShowCommand = new RelayCommand(() =>
+        {
+            try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{FullPath}\"") { UseShellExecute = true }); } catch { }
+        });
+
+        // Turns the stored thumbnail the way the fix turns the picture (EXIF: turn first, then mirror).
+        var t = new TransformGroup();
+        Transform[] steps = picture.Orientation switch
+        {
+            2 => [new ScaleTransform(-1, 1)],
+            3 => [new RotateTransform(180)],
+            4 => [new ScaleTransform(1, -1)],
+            5 => [new RotateTransform(90), new ScaleTransform(-1, 1)],
+            6 => [new RotateTransform(90)],
+            7 => [new RotateTransform(90), new ScaleTransform(1, -1)],
+            8 => [new RotateTransform(270)],
+            _ => [],
+        };
+        foreach (var step in steps) t.Children.Add(step);
+        t.Freeze();
+        UprightTransform = t;
+        _expectLossless = picture.Orientation is 3 or 6 or 8 && picture.Width % 16 == 0 && picture.Height % 16 == 0;
+    }
+
+    public RotatedPicture Picture { get; }
+    public string FullPath { get; }
+    public string RelativePath => Picture.RelativePath;
+    public string Action => Picture.Description;
+    public Transform UprightTransform { get; }
+
+    private bool _expectLossless;
+    /// <summary>90°/180° turns of pictures whose size is a multiple of 16 can be done without re-compressing.
+    /// Set to false when a lossless attempt failed after all.</summary>
+    public bool ExpectLossless
+    {
+        get => _expectLossless;
+        set { if (Set(ref _expectLossless, value)) OnPropertyChanged(nameof(Details)); }
+    }
+
+    public string Details => $"{Picture.Width} × {Picture.Height}  ·  {PhoneImporter.FormatBytes(Picture.Size)}  ·  {Picture.Modified:dd.MM.yyyy}  ·  "
+        + (ExpectLossless ? "verlustfrei" : "wird neu komprimiert (Qualität 95)");
+
+    public ICommand FixCommand { get; }
+    public ICommand ShowCommand { get; }
+
+    private ImageSource? _thumbnail;
+    /// <summary>The picture as stored, ignoring its orientation tag: what programs that ignore the tag show.
+    /// Loaded when the row first becomes visible.</summary>
+    public ImageSource? Thumbnail
+    {
+        get
+        {
+            if (!_thumbnailRequested)
+            {
+                _thumbnailRequested = true;
+                _ = LoadThumbnailAsync();
+            }
+            return _thumbnail;
+        }
+        private set => Set(ref _thumbnail, value);
+    }
+
+    private bool _isFixed;
+    public bool IsFixed { get => _isFixed; set { if (Set(ref _isFixed, value)) CommandManager.InvalidateRequerySuggested(); } }
+
+    private string _result = "";
+    public string Result { get => _result; set => Set(ref _result, value); }
+
+    private async Task LoadThumbnailAsync()
+    {
+        var path = FullPath;
+        try
+        {
+            Thumbnail = await Task.Run(() =>
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(path);
+                bmp.CacheOption = BitmapCacheOption.OnLoad; // do not keep the file open: the fix replaces it
+                bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.IgnoreImageCache;
+                bmp.DecodePixelWidth = Picture.Width >= Picture.Height ? 160 : 0;
+                bmp.DecodePixelHeight = Picture.Width >= Picture.Height ? 0 : 160;
+                bmp.EndInit();
+                bmp.Freeze();
+                return (ImageSource)bmp;
+            });
+        }
+        catch { /* no preview */ }
+    }
+}
+
+public sealed class AlignmentViewModel : ObservableObject
+{
+    private readonly MainViewModel _main;
+    private readonly Dispatcher _dispatcher;
+    private CancellationTokenSource? _cts;
+    private Task? _running;
+
+    public AlignmentViewModel(MainViewModel main, Dispatcher dispatcher)
+    {
+        _main = main;
+        _dispatcher = dispatcher;
+        ScanCommand = new RelayCommand(() => _running = ScanAsync(), () => !IsBusy);
+        FixLosslessCommand = new RelayCommand(
+            () => _running = FixAsync(Pictures.Where(p => !p.IsFixed && p.ExpectLossless).ToList(), allowReencode: false),
+            () => !IsBusy && LosslessOpen > 0);
+        FixReencodeCommand = new RelayCommand(
+            () => _running = FixAsync(Pictures.Where(p => !p.IsFixed && !p.ExpectLossless).ToList(), allowReencode: true),
+            () => !IsBusy && ReencodeOpen > 0);
+        CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsBusy);
+    }
+
+    public ObservableCollection<RotatedPictureViewModel> Pictures { get; } = new();
+
+    public ICommand ScanCommand { get; }
+    /// <summary>Turns only pictures that can be turned without quality loss; the others are left alone.</summary>
+    public ICommand FixLosslessCommand { get; }
+    /// <summary>Turns the pictures that have to be decoded and saved again (quality 95).</summary>
+    public ICommand FixReencodeCommand { get; }
+
+    public int LosslessOpen => Pictures.Count(p => !p.IsFixed && p.ExpectLossless);
+    public int ReencodeOpen => Pictures.Count(p => !p.IsFixed && !p.ExpectLossless);
+    public string FixLosslessLabel => $"Verlustfrei korrigieren ({LosslessOpen:N0})";
+    public string FixReencodeLabel => $"Neu komprimiert korrigieren ({ReencodeOpen:N0})";
+    public ICommand CancelCommand { get; }
+
+    public string Root => _main.DestinationRoot;
+
+    private bool _isBusy;
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set { if (Set(ref _isBusy, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+
+    private double _progress;
+    public double Progress { get => _progress; private set => Set(ref _progress, value); }
+
+    private string _progressText = "";
+    public string ProgressText { get => _progressText; private set => Set(ref _progressText, value); }
+
+    private string _status = "Noch nicht gesucht.";
+    public string Status { get => _status; private set => Set(ref _status, value); }
+
+    private string _summary = "";
+    public string Summary { get => _summary; private set => Set(ref _summary, value); }
+
+    /// <summary>The archive folder changed: the list belongs to the old one.</summary>
+    public void Reset()
+    {
+        OnPropertyChanged(nameof(Root));
+        if (IsBusy) return;
+        Pictures.Clear();
+        Summary = "";
+        Status = "Noch nicht gesucht.";
+    }
+
+    private async Task ScanAsync()
+    {
+        if (IsBusy) return;
+        var root = Root;
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsBusy = true;
+        Progress = 0;
+        Pictures.Clear();
+        Summary = "";
+        Status = "Suche Bilder…";
+        try
+        {
+            var found = await Task.Run(() => Orientation.Scan(root,
+                p => _dispatcher.BeginInvoke(() =>
+                {
+                    Progress = p.FilesTotal > 0 ? 100.0 * p.FilesDone / p.FilesTotal : 0;
+                    ProgressText = $"{p.FilesDone:N0} von {p.FilesTotal:N0} JPEGs  ·  {p.Found:N0} nicht aufrecht";
+                }),
+                m => _main.Log($"Ausrichtung: {m}"),
+                cts.Token));
+
+            foreach (var p in found.OrderBy(p => p.RelativePath, StringComparer.OrdinalIgnoreCase))
+                Pictures.Add(new RotatedPictureViewModel(this, root, p));
+            UpdateSummary();
+            Status = found.Count == 0 ? "Fertig. Alle Bilder sind aufrecht gespeichert." : "Fertig.";
+            _main.Log($"Ausrichtung: {found.Count} Bilder nicht aufrecht gespeichert.");
+        }
+        catch (OperationCanceledException) { Status = "Abgebrochen."; }
+        catch (Exception ex)
+        {
+            Status = $"Fehler: {ex.Message}";
+            _main.Log($"Ausrichtung: {Status}");
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+            _cts = null;
+        }
+    }
+
+    internal async Task FixAsync(IReadOnlyList<RotatedPictureViewModel> items, bool allowReencode)
+    {
+        if (IsBusy || items.Count == 0) return;
+        var root = Root;
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsBusy = true;
+        Progress = 0;
+        int done = 0, ok = 0, failed = 0, reencoded = 0, skipped = 0;
+        try
+        {
+            var index = await Task.Run(() => CrcIndex.For(root));
+            foreach (var item in items)
+            {
+                if (cts.IsCancellationRequested) break;
+                ProgressText = $"{done + 1:N0} von {items.Count:N0}: {item.RelativePath}";
+                try
+                {
+                    var r = await Task.Run(() => Orientation.Fix(root, item.RelativePath, index, allowReencode));
+                    item.IsFixed = true;
+                    item.Result = r.Lossless ? "Gedreht (verlustfrei)." : "Gedreht (neu komprimiert, Qualität 95).";
+                    ok++;
+                    if (!r.Lossless) reencoded++;
+                    _main.Log($"Ausrichtung: {item.RelativePath} gedreht ({item.Action}), CRC {r.OldCrc} → {r.NewCrc}"
+                        + (r.Lossless ? "" : ", neu komprimiert"));
+                }
+                catch (LosslessNotPossibleException)
+                {
+                    // Left unchanged; it now belongs to the re-compress group.
+                    skipped++;
+                    item.ExpectLossless = false;
+                    item.Result = "Nicht verlustfrei drehbar, unverändert. Mit \"Neu komprimiert korrigieren\" drehen.";
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    item.Result = $"Fehler: {ex.Message}";
+                    _main.Log($"Ausrichtung: {item.RelativePath} nicht gedreht: {ex.Message}");
+                }
+                done++;
+                Progress = 100.0 * done / items.Count;
+            }
+            Status = $"{ok} gedreht" + (reencoded > 0 ? $" ({reencoded} davon neu komprimiert)" : "")
+                + (skipped > 0 ? $", {skipped} nicht verlustfrei drehbar (unverändert)" : "")
+                + (failed > 0 ? $", {failed} fehlgeschlagen" : "")
+                + (cts.IsCancellationRequested ? ", abgebrochen" : "")
+                + ". Die alten CRCs bleiben in _crc-index.json, damit der Synch die Originale nicht erneut kopiert.";
+        }
+        catch (Exception ex)
+        {
+            Status = $"Fehler: {ex.Message}";
+            _main.Log($"Ausrichtung: {Status}");
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+            _cts = null;
+            UpdateSummary();
+        }
+        if (ok > 0) _main.Recognition.StartIndex(automatic: true); // sizes changed: refresh the photo index
+    }
+
+    private void UpdateSummary()
+    {
+        int open = Pictures.Count(p => !p.IsFixed);
+        Summary = Pictures.Count == 0 ? "" : $"{open} von {Pictures.Count} Bildern nicht aufrecht gespeichert"
+            + (open > 0 ? $"  ·  {LosslessOpen} verlustfrei drehbar, {ReencodeOpen} nur mit Neu-Komprimieren" : "");
+        OnPropertyChanged(nameof(FixLosslessLabel));
+        OnPropertyChanged(nameof(FixReencodeLabel));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    public async Task StopAsync()
+    {
+        _cts?.Cancel();
+        if (_running is { } t) await Task.WhenAny(t, Task.Delay(TimeSpan.FromSeconds(10)));
+    }
+}
