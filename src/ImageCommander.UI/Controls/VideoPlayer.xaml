@@ -1,0 +1,33 @@
+<UserControl x:Class="ImageCommander.UI.Controls.VideoPlayer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF">
+    <UserControl.Resources>
+        <Style x:Key="PlayerButton" TargetType="Button">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <!-- Controls sit below the video: the VLC picture is a native window, WPF cannot draw on top of it. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+            <Button x:Name="PlayButton" Style="{StaticResource PlayerButton}" Content="&#xE768;" Click="OnPlayClick" ToolTip="Abspielen / Pause" />
+            <Button x:Name="MuteButton" DockPanel.Dock="Right" Style="{StaticResource PlayerButton}" Content="&#xE767;" Click="OnMuteClick" ToolTip="Ton an/aus" />
+            <TextBlock x:Name="TimeText" DockPanel.Dock="Right" Text="0:00 / 0:00" Foreground="#606060" FontSize="11.5"
+                       VerticalAlignment="Center" Margin="8,0" />
+            <Slider x:Name="SeekSlider" Minimum="0" Maximum="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" Margin="8,0,0,0"
+                    PreviewMouseLeftButtonDown="OnSeekMouseDown" PreviewMouseLeftButtonUp="OnSeekMouseUp" ValueChanged="OnSeekValueChanged" />
+        </DockPanel>
+        <Grid>
+            <vlc:VideoView x:Name="View" Background="Black" />
+            <TextBlock x:Name="ErrorText" Foreground="#C62828" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       TextAlignment="Center" Visibility="Collapsed" />
+        </Grid>
+    </DockPanel>
+</UserControl>

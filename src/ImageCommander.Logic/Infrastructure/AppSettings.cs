@@ -1,0 +1,81 @@
+using System.Text.Json;
+
+namespace ImageCommander.Logic.Infrastructure;
+
+public sealed class KnownPhone
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Model { get; set; } = "";
+    public DateTime? LastImport { get; set; }
+}
+
+public sealed class AppSettings
+{
+    public string DestinationRoot { get; set; } = @"E:\AltPc\___bilder\Camera";
+    public bool AutoImport { get; set; } = true;
+    public bool IncludeVideos { get; set; }
+    public bool IncludeWhatsAppSent { get; set; }
+    public List<KnownPhone> Phones { get; set; } = new();
+}
+
+public static class AppPaths
+{
+    public static string DataDirectory { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ImageCommander");
+
+    public static string SettingsFile => Path.Combine(DataDirectory, "settings.json");
+
+    public static string LogDirectory => Path.Combine(DataDirectory, "logs");
+
+    public static string LedgerFile(string phoneKey)
+    {
+        var safe = string.Concat(phoneKey.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
+        if (safe.Length > 80) safe = safe[..80];
+        return Path.Combine(DataDirectory, "ledgers", safe + ".txt");
+    }
+}
+
+public static class SettingsStore
+{
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(AppPaths.SettingsFile))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.SettingsFile), Json) ?? new();
+        }
+        catch (JsonException) { /* corrupt file: start with defaults */ }
+        return new AppSettings();
+    }
+
+    public static void Save(AppSettings settings)
+    {
+        Directory.CreateDirectory(AppPaths.DataDirectory);
+        var tmp = AppPaths.SettingsFile + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Json));
+        File.Move(tmp, AppPaths.SettingsFile, overwrite: true);
+    }
+}
+
+/// <summary>Appends lines to a daily log file in %AppData%\ImageCommander\logs.</summary>
+public static class FileLog
+{
+    private static readonly object Gate = new();
+
+    public static void Write(string message)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                Directory.CreateDirectory(AppPaths.LogDirectory);
+                File.AppendAllText(Path.Combine(AppPaths.LogDirectory, $"{DateTime.Now:yyyy-MM-dd}.log"),
+                    $"{DateTime.Now:HH:mm:ss} {message}{Environment.NewLine}");
+            }
+        }
+        catch { /* logging must never break an import */ }
+    }
+}

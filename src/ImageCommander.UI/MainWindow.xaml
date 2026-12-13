@@ -3,10 +3,490 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:ImageCommander.UI"
+        xmlns:vm="clr-namespace:ImageCommander.UI.ViewModels"
+        xmlns:controls="clr-namespace:ImageCommander.UI.Controls"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
+        d:DataContext="{d:DesignInstance vm:MainViewModel}"
+        Title="ImageCommander" Height="760" Width="1200" MinHeight="520" MinWidth="900"
+        Background="#F3F3F3" FontFamily="Segoe UI" FontSize="13">
 
-    </Grid>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#E0E0E0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="MinWidth" Value="90" />
+        </Style>
+
+        <!-- The window-wide Button style (min. width 90) must not reach the small calendar button inside a
+             DatePicker, or it takes the room the date needs. -->
+        <Style TargetType="DatePicker">
+            <Style.Resources>
+                <Style TargetType="Button" />
+            </Style.Resources>
+        </Style>
+
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#606060" />
+            <Setter Property="Margin" Value="2,0,0,6" />
+        </Style>
+
+        <DataTemplate DataType="{x:Type vm:PhoneViewModel}">
+            <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- phone glyph, green when attached -->
+                    <TextBlock Text="&#xE8EA;" FontFamily="Segoe MDL2 Assets" FontSize="30" VerticalAlignment="Top" Margin="0,2,14,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#B0B0B0" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                        <Setter Property="Foreground" Value="#2E7D32" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <StackPanel Grid.Column="1">
+                        <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" FontSize="15" FontWeight="SemiBold"
+                                 BorderThickness="0" Background="Transparent" Padding="0" ToolTip="Click to rename" />
+                        <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,1,0,0">
+                            <Run Text="{Binding Details, Mode=OneWay}" />
+                            <Run Text="  ·  " /><Run Text="{Binding LastImport, Mode=OneWay}" />
+                        </TextBlock>
+
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#505050" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Working">
+                                            <Setter Property="Foreground" Value="#0B5CAD" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Success">
+                                            <Setter Property="Foreground" Value="#2E7D32" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Warning">
+                                            <Setter Property="Foreground" Value="#9A6700" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Error">
+                                            <Setter Property="Foreground" Value="#C62828" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
+                                         IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                        <Button Content="Add phone" Command="{Binding AddCommand}" FontWeight="SemiBold"
+                                Visibility="{Binding ShowAdd, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Import now" Command="{Binding ImportCommand}"
+                                Visibility="{Binding ShowImport, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Cancel" Command="{Binding CancelCommand}"
+                                Visibility="{Binding ShowCancel, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Remove" Command="{Binding ForgetCommand}" ToolTip="Stop importing from this phone"
+                                Visibility="{Binding ShowForget, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- left navigation -->
+        <Style x:Key="NavTabControl" TargetType="TabControl">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="#E9E9E9" BorderBrush="#DADADA" BorderThickness="0,0,1,0" Padding="8,16">
+                                <StackPanel IsItemsHost="True" Width="150" />
+                            </Border>
+                            <ContentPresenter Grid.Column="1" ContentSource="SelectedContent" Margin="16" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TabItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="12,9" Margin="0,0,0,2">
+                            <ContentPresenter x:Name="Hd" ContentSource="Header" TextElement.Foreground="#303030" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DEDEDE" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="White" />
+                                <!-- on the header only: a TabItem's font settings would be inherited by its content -->
+                                <Setter TargetName="Hd" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="NavGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <DataTemplate DataType="{x:Type vm:DuplicateGroupViewModel}">
+            <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
+                <StackPanel>
+                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <ItemsControl ItemsSource="{Binding Files}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,1">
+                                    <Button DockPanel.Dock="Right" Content="Zeigen" Command="{Binding ShowCommand}"
+                                            Padding="8,1" MinWidth="0" FontSize="11.5" ToolTip="Im Explorer zeigen" />
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding State}" Width="70" FontSize="11.5" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#2E7D32" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Exists}" Value="False">
+                                                        <Setter Property="Foreground" Value="#909090" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding RelativePath}" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <TabControl Style="{StaticResource NavTabControl}">
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE895;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Synch" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" MinHeight="140" />
+                    <RowDefinition Height="6" />
+                    <RowDefinition Height="170" MinHeight="80" />
+                </Grid.RowDefinitions>
+
+                <!-- destination and options -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="COPY NEW PICTURES TO" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Open" Command="{Binding OpenDestinationCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Change…" Command="{Binding BrowseCommand}" />
+                            <TextBox Text="{Binding DestinationRoot, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,4,0,8"
+                                   Text="Pictures go into a folder per year (e.g. …\2025). Camera and WhatsApp folders on internal storage and SD card are searched." />
+                        <WrapPanel>
+                            <CheckBox Content="Import automatically when a phone is connected" IsChecked="{Binding AutoImport}" Margin="0,0,20,4" />
+                            <CheckBox Content="Include videos" IsChecked="{Binding IncludeVideos}" Margin="0,0,20,4" />
+                            <CheckBox Content="Include pictures I sent on WhatsApp" IsChecked="{Binding IncludeWhatsAppSent}" Margin="0,0,20,4" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- phones -->
+                <DockPanel Grid.Row="1">
+                    <TextBlock DockPanel.Dock="Top" Text="PHONES" Style="{StaticResource Heading}" />
+                    <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding Phones}" />
+                        </ScrollViewer>
+                        <Border Style="{StaticResource Card}" VerticalAlignment="Top"
+                                Visibility="{Binding HasNoPhones, Converter={StaticResource BoolToVis}}">
+                            <TextBlock TextWrapping="Wrap" Foreground="#606060">
+                                No phone yet. Connect an Android phone with a USB cable, unlock it and choose
+                                <Run FontWeight="SemiBold" Text="File transfer" /> in its USB notification.
+                                It shows up here and you can add it with <Run FontWeight="SemiBold" Text="Add phone" />.
+                            </TextBlock>
+                        </Border>
+                    </Grid>
+                </DockPanel>
+
+                <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                <!-- log -->
+                <DockPanel Grid.Row="3">
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Content="Log files" Command="{Binding OpenLogFolderCommand}" Margin="0,0,0,6" Padding="8,2" MinWidth="0" />
+                        <TextBlock Text="ACTIVITY" Style="{StaticResource Heading}" VerticalAlignment="Bottom" />
+                    </DockPanel>
+                    <ListBox x:Name="LogList" ItemsSource="{Binding LogLines}" FontFamily="Consolas" FontSize="12"
+                             BorderBrush="#E0E0E0" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                </DockPanel>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8C8;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Duplikate" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Duplicates}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="DUPLIKATE IM ARCHIV" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}" />
+                            <Button DockPanel.Dock="Right" Content="Duplikate suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold" />
+                            <TextBox Text="{Binding Root, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0">
+                            Vergleicht alle Bilder per CRC32. Die CRCs werden in
+                            <Hyperlink Command="{Binding OpenIndexCommand}"><Run Text="_crc-index.json" /></Hyperlink>
+                            im Archivordner gespeichert und nur für neue oder geänderte Dateien neu berechnet.
+                            Gefundene Duplikate bleiben dort mit allen Namen gespeichert; der Synch kopiert sie nicht erneut,
+                            auch wenn du eine Kopie löschst.
+                        </TextBlock>
+                        <StackPanel Visibility="{Binding IsScanning, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#505050"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <DockPanel Grid.Row="1" Margin="0,0,0,6">
+                    <CheckBox DockPanel.Dock="Right" Content="Nur Gruppen mit mehreren vorhandenen Dateien" IsChecked="{Binding OnlyOpen}" />
+                    <TextBlock Text="{Binding Summary}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <ListBox Grid.Row="2" ItemsSource="{Binding Groups}" Background="Transparent" BorderThickness="0"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE721;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Erkennung" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Recognition}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- analysis -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                            <Button DockPanel.Dock="Right" Content="Fotos analysieren" Command="{Binding IndexCommand}" FontWeight="SemiBold" />
+                            <TextBlock Text="ZEIT UND ORT" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#505050" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Stats}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        <DockPanel Margin="0,6,0,0">
+                            <Button DockPanel.Dock="Right" Command="{Binding DownloadGeoCommand}"
+                                    Content="Ortsdaten laden (GeoNames, ca. 10 MB)" ToolTip="Einmaliger Download von download.geonames.org"
+                                    Visibility="{Binding IsGeoMissing, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding GeoStatus}" Foreground="#808080" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- search -->
+                <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,10" Padding="16,10">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Zurücksetzen" Command="{Binding ResetCommand}" />
+                        <Button DockPanel.Dock="Right" Content="Suchen" Command="{Binding SearchCommand}" FontWeight="SemiBold" IsDefault="False" />
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock Text="Ort / Name" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <TextBox Text="{Binding PlaceText, UpdateSourceTrigger=PropertyChanged}" Width="200" Padding="4,3" VerticalContentAlignment="Center"
+                                     ToolTip="Ort, Stadt, Bundesland, Land oder Teil des Dateinamens. Mehrere Wörter grenzen ein.">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <TextBlock Text="von" VerticalAlignment="Center" Margin="14,0,6,0" />
+                            <DatePicker SelectedDate="{Binding From}" Width="130" ToolTip="Leer lassen: alle Jahre" />
+                            <TextBlock Text="bis" VerticalAlignment="Center" Margin="8,0,6,0" />
+                            <DatePicker SelectedDate="{Binding To}" Width="130" ToolTip="Leer lassen: alle Jahre" />
+                            <CheckBox Content="nur mit GPS" IsChecked="{Binding OnlyWithLocation}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                        </WrapPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- years / places | results | preview -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="240" MinWidth="140" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" MinWidth="250" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="300" MinWidth="160" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- drag the gaps between the columns (and between years and places) to resize -->
+                    <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+                    <GridSplitter Grid.Column="3" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="2*" MinHeight="70" />
+                        </Grid.RowDefinitions>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="JAHRE" Style="{StaticResource Heading}" />
+                            <ListBox ItemsSource="{Binding Years}" SelectedItem="{Binding SelectedYear}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="1" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="2">
+                            <TextBlock DockPanel.Dock="Top" Text="ORTE" Style="{StaticResource Heading}" />
+                            <ListBox ItemsSource="{Binding Places}" SelectedItem="{Binding SelectedPlace}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Grid>
+
+                    <DockPanel Grid.Column="2">
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding ResultText}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" Margin="2,0,0,6" />
+                        <DataGrid ItemsSource="{Binding Results}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Single" BorderBrush="#E0E0E0"
+                                  Background="White" RowBackground="White" AlternatingRowBackground="#FAFAFA"
+                                  EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True">
+                            <DataGrid.InputBindings>
+                                <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" />
+                            </DataGrid.InputBindings>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Aufnahme" Binding="{Binding TakenText}" Width="118" SortMemberPath="Hit.Taken" />
+                                <DataGridTextColumn Header="Ort" Binding="{Binding PlaceText}" Width="2*" />
+                                <DataGridTextColumn Header="Land" Binding="{Binding Country}" Width="*" />
+                                <DataGridTextColumn Header="Datei" Binding="{Binding RelativePath}" Width="2*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <Border Grid.Column="4" Style="{StaticResource Card}" Padding="10">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                <TextBlock Text="{Binding Selected.RelativePath}" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock Foreground="#606060" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap">
+                                    <Run Text="{Binding Selected.TakenText, Mode=OneWay}" />
+                                    <Run Text="  ·  Zeit aus: " /><Run Text="{Binding Selected.SourceText, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding Selected.PlaceText}" Foreground="#606060" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Selected.CoordinatesText}" Foreground="#909090" FontSize="11" />
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Content="Öffnen" Command="{Binding OpenFileCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3" />
+                                    <Button Content="Im Explorer" Command="{Binding ShowInExplorerCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3" />
+                                    <Button Content="Karte" Command="{Binding OpenMapCommand}" Margin="0,0,0,4" MinWidth="0" Padding="10,3"
+                                            ToolTip="Position in OpenStreetMap im Browser zeigen" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <Grid>
+                                <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                                       Visibility="{Binding IsPicture, Converter={StaticResource BoolToVis}}" />
+                                <controls:VideoPlayer Source="{Binding VideoPath}"
+                                                      Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding PreviewNote}" Foreground="#909090" TextWrapping="Wrap"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </TabItem>
+    </TabControl>
 </Window>
