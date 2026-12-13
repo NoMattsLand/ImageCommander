@@ -196,6 +196,9 @@ public sealed class PeopleViewModel : ObservableObject
         await RefreshListsAsync(keepCurrent: false);
     }
 
+    /// <summary>Reloads the lists and keeps the shown person or group if it is still there.</summary>
+    public Task RefreshAsync() => RefreshListsAsync();
+
     private void UpdateModelStatus()
     {
         IsModelAvailable = FaceModels.IsAvailable(_modelDirectory);
@@ -395,6 +398,7 @@ public sealed class PeopleViewModel : ObservableObject
 
         await RefreshListsAsync();
         await _main.Recognition.RefreshAsync();
+        await _main.Settings.RefreshAsync();
     }
 
     private void ShowProgress(FaceScanProgress p)
@@ -508,5 +512,6 @@ public sealed class PeopleViewModel : ObservableObject
 
         await RefreshListsAsync(selectPerson: selectPerson);
         await _main.Recognition.RefreshAsync();
+        await _main.Settings.RefreshAsync();
     }
 }

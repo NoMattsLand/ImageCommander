@@ -18,9 +18,10 @@ public sealed class RotatedPictureViewModel : ObservableObject
     private readonly AlignmentViewModel _owner;
     private bool _thumbnailRequested;
 
-    public RotatedPictureViewModel(AlignmentViewModel owner, string root, RotatedPicture picture)
+    public RotatedPictureViewModel(AlignmentViewModel owner, string root, RotatedPicture picture, bool isHidden)
     {
         _owner = owner;
+        _isHidden = isHidden;
         Picture = picture;
         FullPath = Path.Combine(root, picture.RelativePath);
         FixCommand = new RelayCommand(() => _ = _owner.FixAsync([this], allowReencode: true), () => !_owner.IsBusy && !IsFixed);
@@ -69,13 +70,28 @@ public sealed class RotatedPictureViewModel : ObservableObject
     public ICommand FixCommand { get; }
     public ICommand ShowCommand { get; }
 
+    private bool _isHidden;
+    /// <summary>Shows a person hidden in the settings: listed, so it can be turned, but without its picture.</summary>
+    public bool IsHidden
+    {
+        get => _isHidden;
+        set
+        {
+            if (!Set(ref _isHidden, value)) return;
+            _thumbnail = null;
+            _thumbnailRequested = false;
+            OnPropertyChanged(nameof(Thumbnail));
+        }
+    }
+
     private ImageSource? _thumbnail;
     /// <summary>The picture as stored, ignoring its orientation tag: what programs that ignore the tag show.
-    /// Loaded when the row first becomes visible.</summary>
+    /// Loaded when the row first becomes visible; never for a hidden picture.</summary>
     public ImageSource? Thumbnail
     {
         get
         {
+            if (IsHidden) return null;
             if (!_thumbnailRequested)
             {
                 _thumbnailRequested = true;
@@ -97,7 +113,7 @@ public sealed class RotatedPictureViewModel : ObservableObject
         var path = FullPath;
         try
         {
-            Thumbnail = await Task.Run(() =>
+            var image = await Task.Run(() =>
             {
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
@@ -110,6 +126,7 @@ public sealed class RotatedPictureViewModel : ObservableObject
                 bmp.Freeze();
                 return (ImageSource)bmp;
             });
+            if (!IsHidden) Thumbnail = image;
         }
         catch { /* no preview */ }
     }
@@ -203,8 +220,9 @@ public sealed class AlignmentViewModel : ObservableObject
                 m => _main.Log($"Ausrichtung: {m}"),
                 cts.Token));
 
+            var hidden = await Task.Run(() => HiddenPaths(root));
             foreach (var p in found.OrderBy(p => p.RelativePath, StringComparer.OrdinalIgnoreCase))
-                Pictures.Add(new RotatedPictureViewModel(this, root, p));
+                Pictures.Add(new RotatedPictureViewModel(this, root, p, hidden.Contains(p.RelativePath)));
             UpdateSummary();
             Status = found.Count == 0 ? "Fertig. Alle Bilder sind aufrecht gespeichert." : "Fertig.";
             _main.Log($"Ausrichtung: {found.Count} Bilder nicht aufrecht gespeichert.");
@@ -285,6 +303,26 @@ public sealed class AlignmentViewModel : ObservableObject
             UpdateSummary();
         }
         if (ok > 0) _main.Recognition.StartIndex(automatic: true); // sizes changed: refresh the photo index
+    }
+
+    /// <summary>Pictures showing a person hidden in the settings.</summary>
+    private static HashSet<string> HiddenPaths(string root)
+    {
+        var db = Path.Combine(root, PhotoIndex.FileName);
+        return File.Exists(db) ? new PhotoIndex(db).HiddenPaths() : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Someone was hidden or shown again: hide or show the listed pictures.</summary>
+    public async Task UpdateHiddenAsync()
+    {
+        if (Pictures.Count == 0) return;
+        var root = Root;
+        try
+        {
+            var hidden = await Task.Run(() => HiddenPaths(root));
+            foreach (var p in Pictures) p.IsHidden = hidden.Contains(p.RelativePath);
+        }
+        catch (Exception ex) { _main.Log($"Ausrichtung: ausgeblendete Bilder nicht lesbar: {ex.Message}"); }
     }
 
     /// <summary>The turned picture shows the same upright view, so its faces and names move to its new content

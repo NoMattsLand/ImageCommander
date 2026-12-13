@@ -12,7 +12,8 @@ public sealed record FaceScan(string Crc, long Size, IReadOnlyList<FaceResult> F
 
 public sealed record FaceVector(long Id, long? PersonId, bool Confirmed, float[] Embedding);
 
-public sealed record PersonInfo(long Id, string Name, int Photos, int Faces, int Unconfirmed);
+/// <summary><paramref name="Hidden"/>: pictures showing this person are not shown anywhere in the app.</summary>
+public sealed record PersonInfo(long Id, string Name, int Photos, int Faces, int Unconfirmed, bool Hidden = false);
 
 public sealed record FaceGroupInfo(long Cluster, int Faces, byte[]? Thumbnail);
 
@@ -61,6 +62,13 @@ public sealed partial class PhotoIndex
         """);
 
     private const string InArchive = "EXISTS (SELECT 1 FROM photos ph WHERE ph.crc = f.crc AND ph.size = f.size)";
+
+    /// <summary>SQL condition: the picture content of <paramref name="alias"/> (a row with crc and size) shows no
+    /// hidden person. Only confirmed faces count: a picture merely suggested for the person stays visible until checked.</summary>
+    internal static string NotHidden(string alias) => $"""
+        NOT EXISTS (SELECT 1 FROM faces hf JOIN persons hp ON hp.id = hf.person_id
+                    WHERE hp.hidden = 1 AND hf.confirmed = 1 AND hf.crc = {alias}.crc AND hf.size = {alias}.size)
+        """;
 
     // ---- scanning -------------------------------------------------------------------------
 
@@ -317,9 +325,11 @@ public sealed partial class PhotoIndex
 
     // ---- reading for the app ----------------------------------------------------------------
 
-    /// <summary>Named people with the number of pictures in the archive showing them.</summary>
-    public List<PersonInfo> Persons()
+    /// <summary>Named people with the number of pictures in the archive showing them. Hidden people and pictures
+    /// showing them are left out, unless <paramref name="includeHidden"/> (for the settings, with plain counts).</summary>
+    public List<PersonInfo> Persons(bool includeHidden = false)
     {
+        var visible = includeHidden ? "" : "AND " + NotHidden("f");
         using var c = Open();
         var faces = new Dictionary<long, (int Faces, int Unconfirmed)>();
         var photos = new Dictionary<long, int>();
@@ -327,17 +337,17 @@ public sealed partial class PhotoIndex
         {
             cmd.CommandText = $"""
                 SELECT person_id, COUNT(*), SUM(confirmed = 0) FROM faces f
-                WHERE person_id IS NOT NULL AND ignored = 0 AND {InArchive} GROUP BY person_id
+                WHERE person_id IS NOT NULL AND ignored = 0 AND {InArchive} {visible} GROUP BY person_id
                 """;
             using var r = cmd.ExecuteReader();
             while (r.Read()) faces[r.GetInt64(0)] = (r.GetInt32(1), r.GetInt32(2));
         }
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = """
+            cmd.CommandText = $"""
                 SELECT f.person_id, COUNT(DISTINCT ph.path) FROM faces f
                 JOIN photos ph ON ph.crc = f.crc AND ph.size = f.size
-                WHERE f.person_id IS NOT NULL AND f.ignored = 0 GROUP BY f.person_id
+                WHERE f.person_id IS NOT NULL AND f.ignored = 0 {visible} GROUP BY f.person_id
                 """;
             using var r = cmd.ExecuteReader();
             while (r.Read()) photos[r.GetInt64(0)] = r.GetInt32(1);
@@ -346,19 +356,19 @@ public sealed partial class PhotoIndex
         var list = new List<PersonInfo>();
         using (var cmd = c.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, name FROM persons ORDER BY name COLLATE NOCASE";
+            cmd.CommandText = $"SELECT id, name, hidden FROM persons {(includeHidden ? "" : "WHERE hidden = 0")} ORDER BY name COLLATE NOCASE";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 long id = r.GetInt64(0);
                 var (n, open) = faces.GetValueOrDefault(id);
-                list.Add(new PersonInfo(id, r.GetString(1), photos.GetValueOrDefault(id), n, open));
+                list.Add(new PersonInfo(id, r.GetString(1), photos.GetValueOrDefault(id), n, open, r.GetInt32(2) != 0));
             }
         }
         return list;
     }
 
-    /// <summary>Groups of unnamed faces, largest first, with the thumbnail of their best face.</summary>
+    /// <summary>Groups of unnamed faces (from pictures without a hidden person), largest first, with the thumbnail of their best face.</summary>
     public List<FaceGroupInfo> FaceGroups(int minFaces = 2, int limit = 500)
     {
         using var c = Open();
@@ -366,9 +376,9 @@ public sealed partial class PhotoIndex
         cmd.CommandText = $"""
             SELECT cluster, COUNT(*) AS n,
                    (SELECT thumb FROM faces b WHERE b.cluster = f.cluster AND b.person_id IS NULL AND b.ignored = 0
-                    ORDER BY b.score DESC LIMIT 1)
+                    AND {NotHidden("b")} ORDER BY b.score DESC LIMIT 1)
             FROM faces f
-            WHERE cluster IS NOT NULL AND person_id IS NULL AND ignored = 0 AND {InArchive}
+            WHERE cluster IS NOT NULL AND person_id IS NULL AND ignored = 0 AND {InArchive} AND {NotHidden("f")}
             GROUP BY cluster HAVING n >= $min ORDER BY n DESC, cluster LIMIT $limit
             """;
         cmd.Parameters.AddWithValue("$min", minFaces);
@@ -394,7 +404,7 @@ public sealed partial class PhotoIndex
             SELECT f.id, f.thumb, f.confirmed, f.score, ph.path, ph.taken
             FROM faces f
             JOIN photos ph ON ph.path = (SELECT p2.path FROM photos p2 WHERE p2.crc = f.crc AND p2.size = f.size LIMIT 1)
-            WHERE {filter} AND f.ignored = 0
+            WHERE {filter} AND f.ignored = 0 AND {NotHidden("f")}
             ORDER BY {order} LIMIT $limit
             """;
         cmd.Parameters.AddWithValue("$key", key);
@@ -499,7 +509,9 @@ public sealed partial class PhotoIndex
         cmd.Parameters.AddWithValue("$id", personId);
         if (other is long target)
         {
+            // merged into one person: hidden if either was, so no picture shows up by renaming
             cmd.CommandText = """
+                UPDATE persons SET hidden = MAX(hidden, (SELECT hidden FROM persons WHERE id = $id)) WHERE id = $target;
                 UPDATE faces SET person_id = $target WHERE person_id = $id;
                 UPDATE OR IGNORE face_rejections SET person_id = $target WHERE person_id = $id;
                 DELETE FROM face_rejections WHERE person_id = $id;
@@ -553,6 +565,29 @@ public sealed partial class PhotoIndex
         cmd.CommandText = "UPDATE faces SET ignored = 1, cluster = NULL WHERE cluster = $cluster AND person_id IS NULL";
         cmd.Parameters.AddWithValue("$cluster", cluster);
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Hides or shows again every picture showing the person.</summary>
+    public void SetPersonHidden(long personId, bool hidden)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE persons SET hidden = $hidden WHERE id = $id";
+        cmd.Parameters.AddWithValue("$hidden", hidden ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", personId);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Archive paths of the pictures showing a hidden person.</summary>
+    public HashSet<string> HiddenPaths()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT path FROM photos WHERE crc IS NOT NULL AND NOT ({NotHidden("photos")})";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) set.Add(r.GetString(0));
+        return set;
     }
 
     /// <summary>Deletes the name; its faces become unnamed again.</summary>

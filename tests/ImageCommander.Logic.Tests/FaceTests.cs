@@ -275,6 +275,52 @@ public sealed class FaceTests : IDisposable
         Assert.Equal((1, 3), (index.FaceStatistics().Faces, index.FaceStatistics().Ignored));
     }
 
+    [Fact]
+    public void Hidden_person_hides_every_picture_showing_them()
+    {
+        Write(@"2023\alone.jpg", "person1 alone");
+        Write(@"2024\together.jpg", "person1 person2 party");
+        Write(@"2024\other.jpg", "person2 beach");
+        Write(@"2024\stranger.jpg", "person3 street");
+        var index = Index();
+        PhotoIndexer.Run(index, _root, false, null);
+        FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+        var faces = index.FaceVectors();
+        Assert.Equal(5, faces.Count);
+        // face ids follow the file order of the scan, so name by fingerprint instead
+        long ex = index.NameFaces(faces.Where(f => FaceEmbedder.Similarity(f.Embedding, Fingerprint(1, 0)) > 0.8f).Select(f => f.Id).ToList(), "Ex");
+        long tom = index.NameFaces(faces.Where(f => FaceEmbedder.Similarity(f.Embedding, Fingerprint(2, 0)) > 0.8f).Select(f => f.Id).ToList(), "Tom");
+
+        index.SetPersonHidden(ex, true);
+
+        Assert.Equal(2, index.Search(new PhotoQuery()).Total);                  // other.jpg, stranger.jpg
+        Assert.Equal(0, index.Search(new PhotoQuery(PersonId: ex)).Total);
+        Assert.Equal(1, index.Search(new PhotoQuery(PersonId: tom)).Total);     // not the party picture
+        Assert.Equal([2024], index.Years().Select(y => y.Year));
+        Assert.Equal(2, index.Years().Single().Count);
+        Assert.Equal(("Tom", 1), index.Persons().Select(p => (p.Name, p.Photos)).Single());
+        Assert.Single(index.FacesOfPerson(tom));
+        Assert.Equal([@"2023\alone.jpg", @"2024\together.jpg"], index.HiddenPaths().Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal([("Ex", true), ("Tom", false)], index.Persons(includeHidden: true).Select(p => (p.Name, p.Hidden)));
+
+        // merging a shown person into a hidden one keeps them hidden
+        long merged = index.RenamePerson(tom, "ex");
+        Assert.Equal(ex, merged);
+        Assert.Empty(index.Persons());
+        Assert.Equal(1, index.Search(new PhotoQuery()).Total);
+
+        // only confirmed faces hide: a mere suggestion leaves the picture visible
+        long stranger = faces.Single(f => FaceEmbedder.Similarity(f.Embedding, Fingerprint(3, 0)) > 0.8f).Id;
+        index.SuggestPersons([(stranger, ex)]);
+        Assert.Equal(1, index.Search(new PhotoQuery()).Total);
+        index.ConfirmFaces([stranger]);
+        Assert.Equal(0, index.Search(new PhotoQuery()).Total);
+
+        index.SetPersonHidden(ex, false);
+        Assert.Equal(4, index.Search(new PhotoQuery()).Total);
+        Assert.Empty(index.HiddenPaths());
+    }
+
     /// <summary>Rewrites a picture the way Ausrichtung does (new content, same view, file time kept)
     /// and tells the index.</summary>
     private void Rewrite(PhotoIndex index, string relative, string newContent)

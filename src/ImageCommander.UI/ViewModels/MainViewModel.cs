@@ -24,6 +24,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public AlignmentViewModel Alignment { get; }
     public RecognitionViewModel Recognition { get; }
     public PeopleViewModel People { get; }
+    public SettingsViewModel Settings { get; }
 
     /// <summary>The Personen tab asks to show the Erkennung tab (with a person filter set).</summary>
     public event Action? RecognitionRequested;
@@ -51,6 +52,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Alignment = new AlignmentViewModel(this, dispatcher);
         Recognition = new RecognitionViewModel(this, dispatcher);
         People = new PeopleViewModel(this, dispatcher);
+        Settings = new SettingsViewModel(this);
         BrowseCommand = new RelayCommand(Browse);
         OpenDestinationCommand = new RelayCommand(() => OpenFolder(DestinationRoot));
         OpenLogFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataDirectory));
@@ -67,6 +69,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _ = Duplicates.LoadAsync();
         _ = Recognition.LoadAsync();
         _ = People.LoadAsync();
+        _ = Settings.RefreshAsync();
+    }
+
+    /// <summary>A person was hidden or shown again in the settings: every tab drops or brings back their pictures.</summary>
+    internal async Task HiddenPersonsChangedAsync()
+    {
+        await Task.WhenAll(Recognition.LoadAsync(), People.RefreshAsync(), Alignment.UpdateHiddenAsync());
     }
 
     /// <summary>Windows reported a device change; check right away instead of waiting for the next poll.</summary>
@@ -77,7 +86,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DestinationRoot
     {
         get => _settings.DestinationRoot;
-        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); Alignment.Reset(); } }
+        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); _ = Settings.RefreshAsync(); Alignment.Reset(); } }
     }
 
     public bool AutoImport

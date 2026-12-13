@@ -7,6 +7,7 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 - **Ausrichtung** finds pictures stored sideways and turns them upright.
 - **Erkennung** makes the archive searchable by place and time, with picture preview and video playback.
 - **Personen** finds the faces in the pictures, groups them, and lets you name people to search by person.
+- **Einstellungen** hides every picture showing chosen people.
 
 The tabs are on the left side of the window.
 
@@ -86,6 +87,17 @@ Everything runs on this PC; no picture leaves it.
   for several) to act on just those.
 - **Fotos zeigen** opens the person's pictures in Erkennung, where the person combines with place and time.
 
+## Einstellungen
+
+**Ausgeblendete Personen** lists every named person. Tick a person and no picture showing them appears anywhere
+in the app: not in the Erkennung search and preview, not among the faces and groups in Personen (faces of other
+people from those pictures included), not as a preview in Ausrichtung (the row stays, so the picture can still be
+turned, but shows "ausgeblendet"), and they are not counted in the year, place and person lists. Only confirmed
+faces count: a picture merely suggested for the person stays visible until the suggestion is confirmed. Hidden people
+leave the Personen list; untick them here to bring them back. Giving a person the name of a hidden one joins them
+and hides both. The setting is stored per archive in `_photo-index.db` (`persons.hidden`); the files are not touched.
+Duplikate shows only file names and is not affected.
+
 ## Files the app writes
 
 | File | Where | Content |
@@ -96,7 +108,7 @@ Everything runs on this PC; no picture leaves it.
 | `geonames\` | `%AppData%\ImageCommander\` | downloaded GeoNames place data |
 | `models\` | `%AppData%\ImageCommander\` | downloaded face models (YuNet, SFace) |
 | `_crc-index.json` | archive root | CRC per file and duplicate groups |
-| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content |
+| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people |
 
 ## Structure
 
@@ -137,13 +149,14 @@ src/
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
   ImageCommander.UI/               WPF app (MVVM without framework)
-    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Erkennung, Personen
+    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Erkennung, Personen, Einstellungen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch
       DuplicatesViewModel.cs       Duplikate tab
       RecognitionViewModel.cs      Erkennung tab: analysis, search, lists, preview
       PeopleViewModel.cs           Personen tab: face search, groups, naming
+      SettingsViewModel.cs         Einstellungen tab: hidden people
       Mvvm.cs                      ObservableObject, RelayCommand
     Controls/
       VideoPlayer.xaml             embedded VLC player

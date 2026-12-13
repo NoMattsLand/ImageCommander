@@ -167,6 +167,16 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
 
+        <!-- in place of a picture that shows a person hidden in the settings -->
+        <Style x:Key="HiddenNote" TargetType="TextBlock">
+            <Setter Property="Text" Value="ausgeblendet" />
+            <Setter Property="Foreground" Value="#909090" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Visibility" Value="{Binding IsHidden, Converter={StaticResource BoolToVis}}" />
+        </Style>
+
         <DataTemplate DataType="{x:Type vm:DuplicateGroupViewModel}">
             <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
                 <StackPanel>
@@ -393,15 +403,21 @@
                                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,14,0">
                                         <StackPanel Width="170">
                                             <Border Height="170" Background="#F2F2F2">
-                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160" />
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160" />
+                                                    <TextBlock Style="{StaticResource HiddenNote}" />
+                                                </Grid>
                                             </Border>
                                             <TextBlock Text="gespeichert" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
                                         </StackPanel>
                                         <TextBlock Text="&#xE72A;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="8,0" Foreground="#808080" />
                                         <StackPanel Width="170">
                                             <Border Height="170" Background="#F2F2F2">
-                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160"
-                                                       LayoutTransform="{Binding UprightTransform}" />
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160"
+                                                           LayoutTransform="{Binding UprightTransform}" />
+                                                    <TextBlock Style="{StaticResource HiddenNote}" />
+                                                </Grid>
                                             </Border>
                                             <TextBlock Text="danach" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
                                         </StackPanel>
@@ -783,6 +799,56 @@
                     </Border>
                 </Grid>
             </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Einstellungen" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <DockPanel DataContext="{Binding Settings}">
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <TextBlock Text="AUSGEBLENDETE PERSONEN" Style="{StaticResource Heading}" />
+                            <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5">
+                                Bilder, auf denen eine angehakte Person zu sehen ist, werden nirgends gezeigt: nicht in der Suche und Vorschau
+                                im Tab Erkennung, nicht bei den Gesichtern und Gruppen im Tab Personen, nicht als Vorschau im Tab Ausrichtung,
+                                und sie zählen bei Jahren, Orten und Personen nicht mit. Es zählen nur bestätigte Gesichter: Bilder, die der
+                                Person nur vorgeschlagen sind, bleiben sichtbar, bis sie bestätigt werden. Die Dateien selbst bleiben unverändert im Archiv.
+                            </TextBlock>
+                            <TextBlock Text="{Binding HiddenText}" Foreground="#505050" Margin="0,6,0,0" />
+                        </StackPanel>
+                        <Grid>
+                            <ListBox ItemsSource="{Binding Persons}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" MaxWidth="520" HorizontalAlignment="Left" MinWidth="320">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Focusable" Value="False" />
+                                        <Setter Property="Padding" Value="6,3" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                            <CheckBox IsChecked="{Binding IsHidden}" VerticalContentAlignment="Center"
+                                                      ToolTip="Angehakt: Bilder mit dieser Person werden nicht gezeigt">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            </CheckBox>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="Noch keine Personen. Personen werden im Tab Personen benannt." Foreground="#909090" FontSize="11.5"
+                                       TextWrapping="Wrap" Margin="8" IsHitTestVisible="False"
+                                       Visibility="{Binding HasNoPersons, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </DockPanel>
         </TabItem>
     </TabControl>
 </Window>

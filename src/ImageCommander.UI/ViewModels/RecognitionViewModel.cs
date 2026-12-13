@@ -305,7 +305,7 @@ public sealed class RecognitionViewModel : ObservableObject
                     $"Zeit aus Kamera {stats.FromExif:N0}, Dateiname {stats.FromFileName:N0}, Dateidatum {stats.FromFileDate:N0}";
 
             Years.Clear();
-            Years.Add(new FilterItem("Alle Jahre", stats.Photos.ToString("N0"), ClearDates, () => From == null && To == null));
+            Years.Add(new FilterItem("Alle Jahre", years.Sum(y => y.Count).ToString("N0"), ClearDates, () => From == null && To == null));
             foreach (var y in years)
             {
                 var year = y.Year;

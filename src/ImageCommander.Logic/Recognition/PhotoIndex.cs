@@ -77,6 +77,8 @@ public sealed partial class PhotoIndex
             Execute(c, "ALTER TABLE photos ADD COLUMN crc TEXT"); // content key for the faces, filled by the face scan
         Execute(c, "CREATE INDEX IF NOT EXISTS ix_photos_content ON photos(crc, size)");
         CreateFaceTables(c);
+        if (!HasColumn(c, "persons", "hidden"))
+            Execute(c, "ALTER TABLE persons ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"); // pictures not shown in the app
     }
 
     private static bool HasColumn(SqliteConnection c, string table, string column)
@@ -235,7 +237,7 @@ public sealed partial class PhotoIndex
          OR (length($code) >= 3 AND ulower(path) LIKE $q))
         """;
 
-    /// <summary>Finds photos; returns at most <see cref="PhotoQuery.Limit"/> hits (newest first) and the total count.</summary>
+    /// <summary>Finds photos (never those showing a hidden person); returns at most <see cref="PhotoQuery.Limit"/> hits (newest first) and the total count.</summary>
     public (List<PhotoHit> Hits, int Total) Search(PhotoQuery query)
     {
         var where = new List<string>();
@@ -267,6 +269,7 @@ public sealed partial class PhotoIndex
             where.Add("EXISTS (SELECT 1 FROM faces f WHERE f.crc = photos.crc AND f.size = photos.size AND f.person_id = $person)");
             cmd.Parameters.AddWithValue("$person", person);
         }
+        where.Add(NotHidden("photos"));
 
         var filter = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
         cmd.CommandText = $"SELECT COUNT(*) FROM photos {filter}";
@@ -303,7 +306,7 @@ public sealed partial class PhotoIndex
         using var cmd = c.CreateCommand();
         cmd.CommandText = $"""
             SELECT COALESCE(city, place) AS p, country, COUNT(*) AS n FROM photos
-            WHERE place IS NOT NULL GROUP BY p, country ORDER BY n DESC LIMIT {limit}
+            WHERE place IS NOT NULL AND {NotHidden("photos")} GROUP BY p, country ORDER BY n DESC LIMIT {limit}
             """;
         var list = new List<PlaceCount>();
         using var r = cmd.ExecuteReader();
@@ -315,7 +318,10 @@ public sealed partial class PhotoIndex
     {
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT CAST(substr(taken, 1, 4) AS INTEGER) AS y, COUNT(*) FROM photos GROUP BY y ORDER BY y DESC";
+        cmd.CommandText = $"""
+            SELECT CAST(substr(taken, 1, 4) AS INTEGER) AS y, COUNT(*) FROM photos
+            WHERE {NotHidden("photos")} GROUP BY y ORDER BY y DESC
+            """;
         var list = new List<YearCount>();
         using var r = cmd.ExecuteReader();
         while (r.Read()) list.Add(new YearCount(r.GetInt32(0), r.GetInt32(1)));
