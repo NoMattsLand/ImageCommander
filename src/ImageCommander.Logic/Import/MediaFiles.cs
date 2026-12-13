@@ -19,4 +19,7 @@ public static class MediaFiles
         var ext = Path.GetExtension(fileName);
         return ImageExtensions.Contains(ext) || (includeVideos && VideoExtensions.Contains(ext));
     }
+
+    public static bool IsPicture(string fileName) =>
+        !Path.GetFileName(fileName).StartsWith('.') && ImageExtensions.Contains(Path.GetExtension(fileName));
 }

@@ -329,7 +329,7 @@
             </Grid>
         </TabItem>
 
-        <TabItem>
+        <TabItem x:Name="RecognitionTab">
             <TabItem.Header>
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Text="&#xE721;" Style="{StaticResource NavGlyph}" />
@@ -408,6 +408,8 @@
                             <RowDefinition Height="*" MinHeight="70" />
                             <RowDefinition Height="10" />
                             <RowDefinition Height="2*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="*" MinHeight="70" />
                         </Grid.RowDefinitions>
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Top" Text="JAHRE" Style="{StaticResource Heading}" />
@@ -437,6 +439,36 @@
                                 </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="3" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="4">
+                            <TextBlock DockPanel.Dock="Top" Text="PERSONEN" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ListBox ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="Personen werden im Tab Personen benannt." Foreground="#909090" FontSize="11.5" TextWrapping="Wrap" Margin="8"
+                                           IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Persons.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
                         </DockPanel>
                     </Grid>
 
@@ -484,6 +516,175 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
                             </Grid>
                         </DockPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </TabItem>
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE716;" Style="{StaticResource NavGlyph}" />
+                    <TextBlock Text="Personen" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding People}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- face search -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                            <Button DockPanel.Dock="Right" Content="Gesichter suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold"
+                                    ToolTip="Aktualisiert Zeit und Ort, sucht Gesichter in neuen Bildern und gruppiert ähnliche Gesichter" />
+                            <TextBlock Text="GESICHTER UND PERSONEN" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#505050" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Stats}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        <DockPanel Margin="0,6,0,0">
+                            <Button DockPanel.Dock="Right" Command="{Binding DownloadModelsCommand}"
+                                    Content="Modelle laden (ca. 37 MB)" ToolTip="Einmaliger Download von github.com/opencv/opencv_zoo"
+                                    Visibility="{Binding IsModelMissing, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding ModelStatus}" Foreground="#808080" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- people and groups | faces -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="260" MinWidth="160" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" MinWidth="300" />
+                    </Grid.ColumnDefinitions>
+                    <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="2*" MinHeight="70" />
+                        </Grid.RowDefinitions>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="PERSONEN" Style="{StaticResource Heading}" />
+                            <ListBox ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" ToolTip="Bilder" />
+                                            <TextBlock DockPanel.Dock="Bottom" Text="{Binding Note}" Foreground="#0B5CAD" FontSize="11"
+                                                       Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="1" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="2">
+                            <TextBlock DockPanel.Dock="Top" Text="UNBENANNTE GRUPPEN" Style="{StaticResource Heading}" />
+                            <ListBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
+                                            <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="4" Margin="0,0,8,0" ClipToBounds="True" Background="#E0E0E0">
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Gesichter" />
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Grid>
+
+                    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12,10">
+                        <Grid>
+                            <DockPanel Visibility="{Binding HasCurrent, Converter={StaticResource BoolToVis}}">
+                                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                    <TextBlock Text="{Binding FacesText}" FontWeight="SemiBold" Foreground="#404040" TextWrapping="Wrap" />
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,6,4" />
+                                        <ComboBox IsEditable="True" ItemsSource="{Binding PersonNames}" Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}"
+                                                  Width="200" Margin="0,0,0,4" ToolTip="Neuer Name, oder ein vorhandener: dann werden beide zu einer Person">
+                                            <ComboBox.InputBindings>
+                                                <KeyBinding Key="Enter" Command="{Binding NameCommand}" />
+                                            </ComboBox.InputBindings>
+                                        </ComboBox>
+                                        <Button Content="Benennen" Command="{Binding NameCommand}" FontWeight="SemiBold" Margin="6,0,12,4"
+                                                ToolTip="Gibt den markierten Gesichtern (oder allen) diesen Namen" />
+                                        <Button Content="Bestätigen" Command="{Binding ConfirmCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
+                                                ToolTip="Vorgeschlagene Gesichter (markierte oder alle) als richtig bestätigen" />
+                                        <Button Content="Nicht diese Person" Command="{Binding NotThisPersonCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
+                                                ToolTip="Markierte Gesichter entfernen; sie werden dieser Person nicht wieder vorgeschlagen" />
+                                        <Button Content="Ignorieren" Command="{Binding IgnoreCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                ToolTip="Fremde oder Fehlerkennungen ausblenden (markierte Gesichter, bei einer Gruppe sonst die ganze Gruppe)" />
+                                        <Button Content="Fotos zeigen" Command="{Binding ShowPhotosCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
+                                                ToolTip="Alle Bilder dieser Person im Tab Erkennung zeigen, mit Ort und Zeit kombinierbar" />
+                                        <Button Content="Name löschen" Command="{Binding DeletePersonCommand}" Margin="0,0,0,4" MinWidth="0"
+                                                Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}" />
+                                    </WrapPanel>
+                                    <TextBlock Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0"
+                                               Text="Ohne Markierung gilt eine Aktion für alle Gesichter. Gesichter anklicken (Strg oder Umschalt für mehrere), um nur diese zu benennen oder zu entfernen. Doppelklick öffnet das Bild." />
+                                </StackPanel>
+                                <ListBox ItemsSource="{Binding Faces}" SelectionMode="Extended" BorderThickness="0" Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                            <Setter Property="Padding" Value="2" />
+                                            <Setter Property="Margin" Value="2" />
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Width="88" Height="88" CornerRadius="4" ClipToBounds="True" ToolTip="{Binding ToolTip}" BorderThickness="2">
+                                                <Border.InputBindings>
+                                                    <MouseBinding Gesture="LeftDoubleClick" CommandParameter="{Binding}"
+                                                                  Command="{Binding DataContext.OpenFaceCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                                                </Border.InputBindings>
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="BorderBrush" Value="Transparent" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSuggestion}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                            <TextBlock TextWrapping="Wrap" Foreground="#606060" VerticalAlignment="Top"
+                                       Visibility="{Binding HasNoCurrent, Converter={StaticResource BoolToVis}}">
+                                Noch keine Gesichter. <Run FontWeight="SemiBold" Text="Gesichter suchen" /> findet die Gesichter in allen Bildern
+                                und legt ähnliche Gesichter in Gruppen. Gib einer Gruppe einen Namen, dann lässt sich im Tab Erkennung nach
+                                dieser Person suchen, auch zusammen mit Ort und Zeit.
+                            </TextBlock>
+                        </Grid>
                     </Border>
                 </Grid>
             </Grid>

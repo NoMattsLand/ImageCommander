@@ -26,6 +26,8 @@ public partial class MainWindow : Window
                 LogList.ScrollIntoView(LogList.Items[^1]);
         };
 
+        _vm.RecognitionRequested += () => RecognitionTab.IsSelected = true;
+
         Loaded += (_, _) => _vm.Start();
     }
 
@@ -43,7 +45,7 @@ public partial class MainWindow : Window
     protected override async void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (_closingAfterStop || (!_vm.IsImporting && !_vm.Duplicates.IsScanning && !_vm.Recognition.IsBusy)) return;
+        if (_closingAfterStop || (!_vm.IsImporting && !_vm.Duplicates.IsScanning && !_vm.Recognition.IsBusy && !_vm.People.IsBusy)) return;
 
         e.Cancel = true;
         if (_vm.IsImporting)

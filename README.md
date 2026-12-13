@@ -5,6 +5,7 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 - **Synch** copies new pictures from Android phones into year folders as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
 - **Erkennung** makes the archive searchable by place and time, with picture preview and video playback.
+- **Personen** finds the faces in the pictures, groups them, and lets you name people to search by person.
 
 The tabs are on the left side of the window.
 
@@ -44,10 +45,29 @@ you delete a copy, so the sync does not bring the deleted copy back. Nothing is 
 - **Ortsdaten laden** downloads the [GeoNames](https://www.geonames.org) place list once (cities1000, about 10 MB,
   CC BY 4.0). Place names are then assigned offline: place, nearby city, state and country.
 - **Search**: place, city, state, country (local or English name, or country code) or part of the file name, plus an
-  optional date range. Without dates the search covers all years. The year and place lists on the left apply a filter
-  with one click; the selected entry always shows the active filter.
+  optional date range. Without dates the search covers all years. The year, place and person lists on the left apply
+  a filter with one click; the selected entry always shows the active filter.
 - **Preview**: pictures are shown upright (EXIF orientation); videos play in place with an embedded VLC
   (play/pause, seek, mute). **Karte** opens the position in OpenStreetMap.
+
+## Personen
+
+Everything runs on this PC; no picture leaves it.
+
+- **Modelle laden** downloads two face models once (about 37 MB, from the
+  [OpenCV model zoo](https://github.com/opencv/opencv_zoo), Apache 2.0, checked by SHA-256):
+  YuNet finds faces and their eyes, nose and mouth; SFace turns each face into a fingerprint of 128 numbers.
+- **Gesichter suchen** first updates time and place (as **Fotos analysieren**), then looks for faces in every picture
+  not scanned yet, and puts similar faces into groups. Pictures are known by their content (CRC32 and size), so
+  renamed, moved or copied pictures are not scanned again. The first run takes roughly 15–30 minutes for 50,000
+  pictures; later runs, and the run after every sync, only scan new pictures. Pictures Windows cannot decode
+  (e.g. HEIC without the HEIF extension) are counted as unreadable and not tried again.
+- **Naming**: pick an unnamed group, type a name, **Benennen**. A name that already exists joins both; that is how
+  several groups of the same person become one. Faces of new pictures that look like a named person are suggested
+  for that person (blue border, "zu prüfen") until you **Bestätigen** them. **Nicht diese Person** removes a face
+  and keeps it from being suggested for that person again; **Ignorieren** hides strangers. Click faces (Ctrl or Shift
+  for several) to act on just those.
+- **Fotos zeigen** opens the person's pictures in Erkennung, where the person combines with place and time.
 
 ## Files the app writes
 
@@ -57,8 +77,9 @@ you delete a copy, so the sync does not bring the deleted copy back. Nothing is 
 | `ledgers\<serial>.txt` | `%AppData%\ImageCommander\` | files already imported per phone |
 | `logs\<date>.log` | `%AppData%\ImageCommander\` | daily activity log |
 | `geonames\` | `%AppData%\ImageCommander\` | downloaded GeoNames place data |
+| `models\` | `%AppData%\ImageCommander\` | downloaded face models (YuNet, SFace) |
 | `_crc-index.json` | archive root | CRC per file and duplicate groups |
-| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file |
+| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content |
 
 ## Structure
 
@@ -84,15 +105,26 @@ src/
       GeoNamesGeocoder.cs          offline reverse geocoding, GeoNames download
       PhotoIndex.cs                _photo-index.db (SQLite): storage and search
       PhotoIndexer.cs              brings the index up to date with the archive
+      PhotoIndex.Faces.cs          faces, groups and people in _photo-index.db
+      Faces/
+        FaceModels.cs              model download and check
+        BgrImage.cs                picture decoding (WIC), orientation, scaling
+        FaceDetector.cs            YuNet face detection
+        FaceAligner.cs             cuts faces out upright at 112×112
+        FaceEmbedder.cs            SFace fingerprint, similarity
+        FaceAnalyzer.cs            detection + fingerprint + thumbnail for one picture
+        FaceIndexer.cs             scans new pictures in parallel
+        FaceClusterer.cs           groups similar faces, suggests named people
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
   ImageCommander.UI/               WPF app (MVVM without framework)
-    MainWindow.xaml                left tab navigation with Synch, Duplikate, Erkennung
+    MainWindow.xaml                left tab navigation with Synch, Duplikate, Erkennung, Personen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch
       DuplicatesViewModel.cs       Duplikate tab
       RecognitionViewModel.cs      Erkennung tab: analysis, search, lists, preview
+      PeopleViewModel.cs           Personen tab: face search, groups, naming
       Mvvm.cs                      ObservableObject, RelayCommand
     Controls/
       VideoPlayer.xaml             embedded VLC player
@@ -102,7 +134,7 @@ tests/
 
 Dependencies: [MediaDevices](https://github.com/Bassman2/MediaDevices) (MTP),
 [MetadataExtractor](https://github.com/drewnoakes/metadata-extractor-dotnet) (EXIF/QuickTime),
-Microsoft.Data.Sqlite, System.IO.Hashing (CRC32),
+Microsoft.Data.Sqlite, System.IO.Hashing (CRC32), Microsoft.ML.OnnxRuntime and System.Numerics.Tensors (faces),
 [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) with VideoLAN.LibVLC.Windows (video playback;
 only the 64-bit VLC is shipped, about 110 MB).
 
@@ -111,10 +143,7 @@ only the 64-bit VLC is shipped, about 110 MB).
 Recognition was planned in three steps, all running locally (no cloud, the photos stay on the PC):
 
 1. ~~Time and place~~ (done: Erkennung tab)
-2. **People**: find faces (YuNet) and compute a face fingerprint (SFace, both from the OpenCV model zoo, Apache 2.0)
-   with ONNX Runtime; group similar faces, name each group once (e.g. "Julia"), then search by person and combine
-   it with place and time. Results go into `_photo-index.db`, keyed by CRC so they survive renaming and moving files.
-   Estimated first run on the CPU: 30–90 minutes for the archive, afterwards only new pictures.
+2. ~~People~~ (done: Personen tab)
 3. **Content search** (optional): search by what is in the picture ("beach", "dog", "snow") with a local CLIP model.
 
 Smaller open points:

@@ -14,7 +14,7 @@ public sealed record PhotoRecord(
     GeoPlace? Place);
 
 public sealed record PhotoQuery(string? PlaceText = null, DateTime? From = null, DateTime? To = null,
-    bool OnlyWithLocation = false, int Limit = 5000);
+    bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null);
 
 public sealed record PhotoHit(
     string RelativePath,
@@ -37,7 +37,7 @@ public sealed record IndexStats(int Photos, int WithLocation, int WithPlace, int
 /// SQLite database <c>_photo-index.db</c> in the archive root with capture time and place of every picture.
 /// Each call opens its own (pooled) connection, so it can be used from several threads.
 /// </summary>
-public sealed class PhotoIndex
+public sealed partial class PhotoIndex
 {
     public const string FileName = "_photo-index.db";
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
@@ -73,6 +73,18 @@ public sealed class PhotoIndex
             CREATE INDEX IF NOT EXISTS ix_photos_taken ON photos(taken);
             CREATE INDEX IF NOT EXISTS ix_photos_place ON photos(country, city, place);
             """);
+        if (!HasColumn(c, "photos", "crc"))
+            Execute(c, "ALTER TABLE photos ADD COLUMN crc TEXT"); // content key for the faces, filled by the face scan
+        Execute(c, "CREATE INDEX IF NOT EXISTS ix_photos_content ON photos(crc, size)");
+        CreateFaceTables(c);
+    }
+
+    private static bool HasColumn(SqliteConnection c, string table, string column)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $name";
+        cmd.Parameters.AddWithValue("$name", column);
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
     }
 
     public static PhotoIndex ForArchive(string root) => new(Path.Combine(root, FileName));
@@ -122,7 +134,8 @@ public sealed class PhotoIndex
                 date_source = excluded.date_source, lat = excluded.lat, lon = excluded.lon,
                 place = excluded.place, place_ascii = excluded.place_ascii, city = excluded.city,
                 region = excluded.region, country_code = excluded.country_code, country = excluded.country,
-                country_en = excluded.country_en, place_km = excluded.place_km
+                country_en = excluded.country_en, place_km = excluded.place_km,
+                crc = CASE WHEN photos.size = excluded.size AND photos.modified = excluded.modified THEN photos.crc END
             """;
         var p = new Dictionary<string, SqliteParameter>();
         foreach (var name in new[] { "$path", "$size", "$modified", "$taken", "$source", "$lat", "$lon",
@@ -249,6 +262,11 @@ public sealed class PhotoIndex
             cmd.Parameters.AddWithValue("$to", to.Date.AddDays(1).ToString(TimeFormat, CultureInfo.InvariantCulture));
         }
         if (query.OnlyWithLocation) where.Add("lat IS NOT NULL");
+        if (query.PersonId is { } person)
+        {
+            where.Add("EXISTS (SELECT 1 FROM faces f WHERE f.crc = photos.crc AND f.size = photos.size AND f.person_id = $person)");
+            cmd.Parameters.AddWithValue("$person", person);
+        }
 
         var filter = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : "";
         cmd.CommandText = $"SELECT COUNT(*) FROM photos {filter}";

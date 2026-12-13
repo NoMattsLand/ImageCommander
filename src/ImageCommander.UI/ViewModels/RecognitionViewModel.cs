@@ -75,13 +75,13 @@ public sealed class RecognitionViewModel : ObservableObject
     {
         _main = main;
         _dispatcher = dispatcher;
-        IndexCommand = new RelayCommand(() => StartIndex(automatic: false), () => !IsBusy);
+        IndexCommand = new RelayCommand(() => StartIndex(automatic: false), () => !IsBusy && _main.People?.IsBusy != true);
         CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsBusy);
         DownloadGeoCommand = new RelayCommand(() => _running = DownloadGeoAsync(), () => !IsBusy && !IsGeoAvailable);
         SearchCommand = new RelayCommand(() => _ = SearchAsync());
         ResetCommand = new RelayCommand(() =>
         {
-            _placeText = ""; _from = null; _to = null; _onlyWithLocation = false;
+            _placeText = ""; _from = null; _to = null; _onlyWithLocation = false; _personId = null;
             OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To)); OnPropertyChanged(nameof(OnlyWithLocation));
             SyncSelection();
             _ = SearchAsync();
@@ -103,8 +103,9 @@ public sealed class RecognitionViewModel : ObservableObject
     public ObservableCollection<PhotoHitViewModel> Results { get; } = new();
     public ObservableCollection<FilterItem> Years { get; } = new();
     public ObservableCollection<FilterItem> Places { get; } = new();
+    public ObservableCollection<FilterItem> Persons { get; } = new();
 
-    private string DatabasePath => Path.Combine(_main.DestinationRoot, PhotoIndex.FileName);
+    internal string DatabasePath => Path.Combine(_main.DestinationRoot, PhotoIndex.FileName);
 
     // ---- state ----------------------------------------------------------------------------
 
@@ -162,6 +163,32 @@ public sealed class RecognitionViewModel : ObservableObject
         }
     }
 
+    private long? _personId;
+    private string _personName = "";
+
+    private FilterItem? _selectedPerson;
+    /// <summary>Selected entry of the person list; selecting one shows only pictures with that person.</summary>
+    public FilterItem? SelectedPerson
+    {
+        get => _selectedPerson;
+        set
+        {
+            if (value != null && !value.IsActive) value.ApplyCommand.Execute(null);
+            SyncSelection();
+        }
+    }
+
+    /// <summary>Shows all pictures of a person (from the Personen tab).</summary>
+    public void ShowPerson(long personId, string name)
+    {
+        _placeText = ""; _from = null; _to = null;
+        OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To));
+        _personId = personId;
+        _personName = name;
+        SyncSelection();
+        _ = SearchAsync();
+    }
+
     private FilterItem? _selectedPlace;
     /// <summary>Selected entry of the place list; selecting one puts the place into the search field.</summary>
     public FilterItem? SelectedPlace
@@ -182,6 +209,8 @@ public sealed class RecognitionViewModel : ObservableObject
         if (!ReferenceEquals(year, _selectedYear)) { _selectedYear = year; OnPropertyChanged(nameof(SelectedYear)); }
         var place = Places.FirstOrDefault(i => i.IsActive);
         if (!ReferenceEquals(place, _selectedPlace)) { _selectedPlace = place; OnPropertyChanged(nameof(SelectedPlace)); }
+        var person = Persons.FirstOrDefault(i => i.IsActive);
+        if (!ReferenceEquals(person, _selectedPerson)) { _selectedPerson = person; OnPropertyChanged(nameof(SelectedPerson)); }
     }
 
     private bool _onlyWithLocation;
@@ -226,7 +255,7 @@ public sealed class RecognitionViewModel : ObservableObject
         if (IsGeoAvailable) _ = GetGeocoderAsync();
         if (!File.Exists(DatabasePath))
         {
-            Results.Clear(); Years.Clear(); Places.Clear();
+            Results.Clear(); Years.Clear(); Places.Clear(); Persons.Clear();
             Stats = "";
             ResultText = "";
             return;
@@ -257,16 +286,19 @@ public sealed class RecognitionViewModel : ObservableObject
         return _geocoder;
     }
 
+    /// <summary>Reloads the year, place and person lists, e.g. after people were named.</summary>
+    public Task RefreshAsync() => RefreshListsAsync();
+
     private async Task RefreshListsAsync()
     {
         var db = DatabasePath;
         if (!File.Exists(db)) return;
         try
         {
-            var (stats, years, places) = await Task.Run(() =>
+            var (stats, years, places, persons) = await Task.Run(() =>
             {
                 var index = new PhotoIndex(db);
-                return (index.Stats(), index.Years(), index.Places(300));
+                return (index.Stats(), index.Years(), index.Places(300), index.Persons());
             });
 
             Stats = $"{stats.Photos:N0} Bilder im Index  ·  {stats.WithLocation:N0} mit GPS ({stats.WithPlace:N0} mit Ort)  ·  " +
@@ -295,7 +327,25 @@ public sealed class RecognitionViewModel : ObservableObject
                     _ = SearchAsync();
                 }, () => string.Equals(PlaceText.Trim(), name, StringComparison.OrdinalIgnoreCase)));
             }
-            _selectedYear = _selectedPlace = null;
+
+            Persons.Clear();
+            if (persons.Count > 0)
+                Persons.Add(new FilterItem("Alle Personen", "", () => { _personId = null; SyncSelection(); _ = SearchAsync(); }, () => _personId == null));
+            foreach (var p in persons.Where(p => p.Photos > 0))
+            {
+                var (id, name) = (p.Id, p.Name);
+                Persons.Add(new FilterItem(name, p.Photos.ToString("N0"), () =>
+                {
+                    _personId = id;
+                    _personName = name;
+                    SyncSelection();
+                    _ = SearchAsync();
+                }, () => _personId == id));
+            }
+            if (_personId is { } current && persons.FirstOrDefault(p => p.Id == current) is { } still) _personName = still.Name;
+            else _personId = null; // deleted or merged
+
+            _selectedYear = _selectedPlace = _selectedPerson = null;
             SyncSelection();
         }
         catch (Exception ex)
@@ -312,7 +362,9 @@ public sealed class RecognitionViewModel : ObservableObject
         _ = SearchAsync();
     }
 
-    private string ScopeText => (From, To) switch
+    private string ScopeText => (_personId != null ? $"mit {_personName} " : "") + DateScopeText;
+
+    private string DateScopeText => (From, To) switch
     {
         (null, null) => "in allen Jahren",
         ({ } f, { } t) when f.Month == 1 && f.Day == 1 && t.Year == f.Year && t.Month == 12 && t.Day == 31 => $"im Jahr {f.Year}",
@@ -331,7 +383,7 @@ public sealed class RecognitionViewModel : ObservableObject
         }
 
         var root = _main.DestinationRoot;
-        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit);
+        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId);
         try
         {
             var (hits, total) = await Task.Run(() => new PhotoIndex(db).Search(query));
@@ -351,12 +403,18 @@ public sealed class RecognitionViewModel : ObservableObject
     // ---- analysing ------------------------------------------------------------------------
 
     /// <summary>Brings the index up to date. Called by the button and automatically after a sync copied pictures.</summary>
-    public void StartIndex(bool automatic)
+    public void StartIndex(bool automatic) => _ = RunIndexAsync(automatic);
+
+    /// <summary>Like <see cref="StartIndex"/>, for callers that wait for the analysis to finish.</summary>
+    public Task RunIndexAsync(bool automatic)
     {
-        if (IsBusy) return;
-        if (automatic && !File.Exists(DatabasePath)) return; // the first, long run is started by the user
-        _running = IndexAsync(automatic);
+        if (IsBusy) return Task.CompletedTask;
+        if (automatic && !File.Exists(DatabasePath)) return Task.CompletedTask; // the first, long run is started by the user
+        return _running = IndexAsync(automatic);
     }
+
+    /// <summary>Stops a running analysis (used by the Personen tab, which runs it before the face scan).</summary>
+    public void Cancel() => _cts?.Cancel();
 
     private async Task IndexAsync(bool automatic)
     {

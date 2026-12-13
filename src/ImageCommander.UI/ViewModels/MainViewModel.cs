@@ -22,6 +22,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> LogLines { get; } = new();
     public DuplicatesViewModel Duplicates { get; }
     public RecognitionViewModel Recognition { get; }
+    public PeopleViewModel People { get; }
+
+    /// <summary>The Personen tab asks to show the Erkennung tab (with a person filter set).</summary>
+    public event Action? RecognitionRequested;
+
+    public void ShowRecognition() => RecognitionRequested?.Invoke();
 
     public ICommand BrowseCommand { get; }
     public ICommand OpenDestinationCommand { get; }
@@ -42,6 +48,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Duplicates = new DuplicatesViewModel(this, dispatcher);
         Recognition = new RecognitionViewModel(this, dispatcher);
+        People = new PeopleViewModel(this, dispatcher);
         BrowseCommand = new RelayCommand(Browse);
         OpenDestinationCommand = new RelayCommand(() => OpenFolder(DestinationRoot));
         OpenLogFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataDirectory));
@@ -57,6 +64,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _monitor.Start();
         _ = Duplicates.LoadAsync();
         _ = Recognition.LoadAsync();
+        _ = People.LoadAsync();
     }
 
     /// <summary>Windows reported a device change; check right away instead of waiting for the next poll.</summary>
@@ -67,7 +75,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DestinationRoot
     {
         get => _settings.DestinationRoot;
-        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); } }
+        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); } }
     }
 
     public bool AutoImport
@@ -319,7 +327,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Log($"{vm.Name}: {Sentences(outcome.ToString(), counts, r.Error)}");
         _ = Duplicates.LoadAsync(); // sync may have recorded new duplicates
-        if (r.FilesCopied > 0) Recognition.StartIndex(automatic: true); // new pictures become searchable
+        if (r.FilesCopied > 0) _ = UpdateIndexAfterSyncAsync();
+    }
+
+    /// <summary>New pictures become searchable by time and place, then by person (once faces were searched before).</summary>
+    private async Task UpdateIndexAfterSyncAsync()
+    {
+        await Recognition.RunIndexAsync(automatic: true);
+        await People.StartScan(automatic: true);
     }
 
     private static string Sentences(params string?[] parts) =>
@@ -347,7 +362,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         await Task.WhenAll(
             Task.WhenAny(Task.WhenAll(running), Task.Delay(TimeSpan.FromSeconds(15))),
             Duplicates.StopAsync(),
-            Recognition.StopAsync());
+            Recognition.StopAsync(),
+            People.StopAsync());
     }
 
     // ---- log ------------------------------------------------------------------------------
