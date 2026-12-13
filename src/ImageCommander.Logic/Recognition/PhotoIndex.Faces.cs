@@ -396,6 +396,27 @@ public sealed partial class PhotoIndex
     public List<FaceItem> FacesOfGroup(long cluster, int limit = 1000) =>
         ReadFaces("f.cluster = $key AND f.person_id IS NULL", cluster, "f.score DESC", limit);
 
+    /// <summary>Groups listed by <see cref="FaceGroups"/> (two faces or more).</summary>
+    private static string ListedGroups => $"""
+        SELECT g.cluster FROM faces g
+        WHERE g.cluster IS NOT NULL AND g.person_id IS NULL AND g.ignored = 0 AND {NotHidden("g")}
+              AND EXISTS (SELECT 1 FROM photos ph WHERE ph.crc = g.crc AND ph.size = g.size)
+        GROUP BY g.cluster HAVING COUNT(*) >= 2
+        """;
+
+    private static string UnknownFilter => $"f.person_id IS NULL AND (f.cluster IS NULL OR f.cluster NOT IN ({ListedGroups}))";
+
+    /// <summary>"Unbekannt": unnamed faces in no listed group (alone, or taken out of a group when it was named), newest first.</summary>
+    public List<FaceItem> UnknownFaces(int limit = 1000) => ReadFaces(UnknownFilter, 0, "taken DESC", limit);
+
+    public int UnknownFaceCount()
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM faces f WHERE {UnknownFilter} AND f.ignored = 0 AND {InArchive} AND {NotHidden("f")}";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
     private List<FaceItem> ReadFaces(string filter, long key, string order, int limit)
     {
         using var c = Open();
@@ -437,8 +458,10 @@ public sealed partial class PhotoIndex
 
     // ---- changes by the user ----------------------------------------------------------------
 
-    /// <summary>Gives the faces a name; a new name creates the person. Returns the person's id.</summary>
-    public long NameFaces(IReadOnlyCollection<long> faceIds, string name)
+    /// <summary>Gives the faces a name; a new name creates the person. Returns the person's id.
+    /// <paramref name="notThem"/>: faces of the same group that are someone else; they leave the group (to "Unbekannt")
+    /// and are not suggested for this person again.</summary>
+    public long NameFaces(IReadOnlyCollection<long> faceIds, string name, IReadOnlyCollection<long>? notThem = null)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -455,6 +478,23 @@ public sealed partial class PhotoIndex
         {
             id.Value = f;
             cmd.ExecuteNonQuery();
+        }
+
+        if (notThem is { Count: > 0 })
+        {
+            using var other = c.CreateCommand();
+            other.Transaction = tx;
+            other.CommandText = """
+                INSERT OR IGNORE INTO face_rejections (face_id, person_id) VALUES ($id, $person);
+                UPDATE faces SET cluster = NULL WHERE id = $id AND person_id IS NULL;
+                """;
+            var otherId = AddParameter(other, "$id");
+            other.Parameters.AddWithValue("$person", person);
+            foreach (var f in notThem)
+            {
+                otherId.Value = f;
+                other.ExecuteNonQuery();
+            }
         }
         tx.Commit();
         return person;

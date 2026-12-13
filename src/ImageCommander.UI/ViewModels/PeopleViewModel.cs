@@ -23,10 +23,14 @@ public sealed class PeopleEntry(bool isPerson, long id, string name, string coun
     public string? Note { get; } = note;
     public bool HasNote => !string.IsNullOrEmpty(Note);
     public ImageSource? Thumbnail { get; } = thumbnail;
+    /// <summary>"Unbekannt": unnamed faces in no group, to be named by hand.</summary>
+    public bool IsUnknown => !IsPerson && Id == PeopleViewModel.UnknownId;
 }
 
-public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson) : ObservableObject
+/// <param name="pickMode">Face of an unnamed group: starts selected; deselected faces are someone else.</param>
+public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, bool pickMode = false) : ObservableObject
 {
+    public bool PickMode { get; } = pickMode;
     public long Id => face.Id;
     public ImageSource? Thumbnail { get; } = PeopleViewModel.ToImage(face.Thumbnail);
     /// <summary>Suggested for the shown person by similarity, not yet confirmed (faces of unnamed groups never are).</summary>
@@ -34,13 +38,14 @@ public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson) : O
     public string? FullPath { get; } = face.RelativePath is { } p ? Path.Combine(root, p) : null;
     public string ToolTip => $"{face.Taken:dd.MM.yyyy}  ·  {face.RelativePath}" + (IsSuggestion ? "\nVorschlag: noch nicht bestätigt" : "");
 
-    private bool _isSelected;
+    private bool _isSelected = pickMode;
     public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
 }
 
 public sealed class PeopleViewModel : ObservableObject
 {
     private const int FaceLimit = 600;
+    internal const long UnknownId = -1;
 
     private readonly MainViewModel _main;
     private readonly Dispatcher _dispatcher;
@@ -57,8 +62,9 @@ public sealed class PeopleViewModel : ObservableObject
         DownloadModelsCommand = new RelayCommand(() => _running = DownloadModelsAsync(), () => !IsBusy && !IsModelAvailable);
         ScanCommand = new RelayCommand(() => StartScan(automatic: false), () => !IsBusy && IsModelAvailable && !_main.Recognition.IsBusy);
         CancelCommand = new RelayCommand(() => { _cts?.Cancel(); _main.Recognition.Cancel(); }, () => IsBusy);
-        NameCommand = new RelayCommand(() => _ = NameAsync(), () => Current != null && !string.IsNullOrWhiteSpace(NameText));
-        IgnoreCommand = new RelayCommand(() => _ = IgnoreAsync(), () => Current != null && (!Current.IsPerson || HasSelection));
+        NameCommand = new RelayCommand(() => _ = NameAsync(),
+            () => Current != null && !string.IsNullOrWhiteSpace(NameText) && (Current.IsPerson || HasSelection));
+        IgnoreCommand = new RelayCommand(() => _ = IgnoreAsync(), () => Current != null && HasSelection);
         NotThisPersonCommand = new RelayCommand(() => _ = ChangeAsync(ix => ix.RemoveFromPerson(SelectedIds())),
             () => Current?.IsPerson == true && HasSelection);
         ConfirmCommand = new RelayCommand(() => _ = ConfirmAsync(), () => Current?.IsPerson == true && Faces.Any(f => f.IsSuggestion));
@@ -162,6 +168,8 @@ public sealed class PeopleViewModel : ObservableObject
             OnPropertyChanged(nameof(HasNoCurrent));
             OnPropertyChanged(nameof(IsPersonShown));
             OnPropertyChanged(nameof(IsGroupShown));
+            OnPropertyChanged(nameof(IsPickMode));
+            OnPropertyChanged(nameof(HintText));
             NameText = value is { IsPerson: true } ? value.Name : "";
             CommandManager.InvalidateRequerySuggested();
             _ = LoadFacesAsync();
@@ -172,6 +180,15 @@ public sealed class PeopleViewModel : ObservableObject
     public bool HasNoCurrent => Current == null;
     public bool IsPersonShown => Current?.IsPerson == true;
     public bool IsGroupShown => Current is { IsPerson: false };
+    /// <summary>An unnamed group is shown: all faces start selected, a click deselects a wrong one.</summary>
+    public bool IsPickMode => Current is { IsPerson: false, IsUnknown: false };
+
+    public string HintText => IsPickMode
+        ? "Alle Gesichter sind ausgewählt. Falsche anklicken, um sie abzuwählen (erneut klicken wählt wieder aus). " +
+          "Benennen gibt nur den ausgewählten den Namen; die abgewählten kommen zu Unbekannt und werden dieser Person nicht vorgeschlagen. Doppelklick öffnet das Bild."
+        : Current?.IsUnknown == true
+            ? "Gesichter ohne Gruppe. Anklicken (Strg oder Umschalt für mehrere), Namen eingeben und Benennen. Doppelklick öffnet das Bild."
+            : "Ohne Markierung gilt eine Aktion für alle Gesichter. Gesichter anklicken (Strg oder Umschalt für mehrere), um nur diese zu benennen oder zu entfernen. Doppelklick öffnet das Bild.";
 
     private string _nameText = "";
     /// <summary>Name typed or picked for the shown group or person (an existing name merges).</summary>
@@ -222,10 +239,10 @@ public sealed class PeopleViewModel : ObservableObject
 
         try
         {
-            var (persons, groups, stats) = await Task.Run(() =>
+            var (persons, groups, stats, unknown) = await Task.Run(() =>
             {
                 var index = new PhotoIndex(db);
-                return (index.Persons(), index.FaceGroups(minFaces: 2, limit: 400), index.FaceStatistics());
+                return (index.Persons(), index.FaceGroups(minFaces: 2, limit: 400), index.FaceStatistics(), index.UnknownFaceCount());
             });
 
             var current = keepCurrent ? Current : null;
@@ -238,6 +255,7 @@ public sealed class PeopleViewModel : ObservableObject
                 PersonNames.Add(p.Name);
             }
             Groups.Clear();
+            if (unknown > 0) Groups.Add(new PeopleEntry(false, UnknownId, "Unbekannt", unknown.ToString("N0"), "ohne Gruppe, von Hand benennen", null));
             int number = 1;
             foreach (var g in groups)
                 Groups.Add(new PeopleEntry(false, g.Cluster, $"Gruppe {number++}", g.Faces.ToString("N0"), null, ToImage(g.Thumbnail)));
@@ -253,7 +271,7 @@ public sealed class PeopleViewModel : ObservableObject
                 : current.IsPerson ? Persons.FirstOrDefault(p => p.Id == current.Id)
                 : Groups.FirstOrDefault(g => g.Id == current.Id);
             // A group that was just named is gone: go on with the next unnamed group.
-            again ??= current is { IsPerson: false } ? Groups.FirstOrDefault() : null;
+            again ??= current is { IsPerson: false } ? Groups.FirstOrDefault(g => !g.IsUnknown) ?? Groups.FirstOrDefault() : null;
             _selectedPerson = again is { IsPerson: true } ? again : null;
             _selectedGroup = again is { IsPerson: false } ? again : null;
             OnPropertyChanged(nameof(SelectedPerson));
@@ -289,14 +307,18 @@ public sealed class PeopleViewModel : ObservableObject
             var faces = await Task.Run(() =>
             {
                 var index = new PhotoIndex(db);
-                return entry.IsPerson ? index.FacesOfPerson(entry.Id, FaceLimit) : index.FacesOfGroup(entry.Id, FaceLimit);
+                return entry.IsPerson ? index.FacesOfPerson(entry.Id, FaceLimit)
+                    : entry.IsUnknown ? index.UnknownFaces(FaceLimit)
+                    : index.FacesOfGroup(entry.Id, FaceLimit);
             });
             if (version != _loadVersion) return;
             Faces.Clear();
-            foreach (var f in faces) Faces.Add(new FaceViewModel(f, root, entry.IsPerson));
+            bool pick = !entry.IsPerson && !entry.IsUnknown;
+            foreach (var f in faces) Faces.Add(new FaceViewModel(f, root, entry.IsPerson, pick));
             int open = Faces.Count(f => f.IsSuggestion);
             FacesText = entry.IsPerson
                 ? $"{entry.Name}: {entry.Count} Bilder" + (open > 0 ? $", {open:N0} vorgeschlagene Gesichter zuerst (blau umrandet)" : "")
+                : entry.IsUnknown ? $"Unbekannt: {entry.Count} Gesichter ohne Namen und ohne Gruppe, die neuesten zuerst"
                 : $"{entry.Name}: {entry.Count} Gesichter, noch ohne Namen";
             if (faces.Count == FaceLimit) FacesText += $"  ·  die ersten {FaceLimit:N0} werden gezeigt";
             CommandManager.InvalidateRequerySuggested();
@@ -452,11 +474,13 @@ public sealed class PeopleViewModel : ObservableObject
         if (Current is not { } entry) return;
         var name = NameText.Trim();
         var selected = SelectedIds();
+        // in a group, the faces the user deselected are someone else: out of the group, to "Unbekannt"
+        var deselected = entry is { IsPerson: false, IsUnknown: false } ? Faces.Where(f => !f.IsSelected).Select(f => f.Id).ToList() : [];
+        if (!entry.IsPerson && selected.Count == 0) return;
         await ChangeAsync(index =>
         {
-            if (selected.Count > 0) index.NameFaces(selected, name);      // only the marked faces
-            else if (entry.IsPerson) index.RenamePerson(entry.Id, name);  // rename, or merge into an existing name
-            else index.NameGroup(entry.Id, name);
+            if (selected.Count > 0) index.NameFaces(selected, name, deselected); // only the selected faces
+            else index.RenamePerson(entry.Id, name);                           // rename, or merge into an existing name
             FaceClusterer.SuggestPersons(index);                          // other groups may now match this person
         }, selectPerson: entry.IsPerson ? name : null);
         _main.Log($"Personen: \"{name}\" benannt.");
@@ -466,11 +490,7 @@ public sealed class PeopleViewModel : ObservableObject
     {
         if (Current is not { } entry) return Task.CompletedTask;
         var selected = SelectedIds();
-        return ChangeAsync(index =>
-        {
-            if (selected.Count > 0) index.IgnoreFaces(selected);
-            else if (!entry.IsPerson) index.IgnoreGroup(entry.Id);
-        });
+        return selected.Count == 0 ? Task.CompletedTask : ChangeAsync(index => index.IgnoreFaces(selected));
     }
 
     private Task ConfirmAsync()

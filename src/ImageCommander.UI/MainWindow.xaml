@@ -709,10 +709,18 @@
                                     <DataTemplate>
                                         <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
                                             <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="4" Margin="0,0,8,0" ClipToBounds="True" Background="#E0E0E0">
-                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                    <TextBlock Text="?" FontSize="20" Foreground="#808080" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               Visibility="{Binding IsUnknown, Converter={StaticResource BoolToVis}}" />
+                                                </Grid>
                                             </Border>
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Gesichter" />
-                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Note}" Foreground="#909090" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                           Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
                                         </DockPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -742,18 +750,28 @@
                                                 Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
                                                 ToolTip="Markierte Gesichter entfernen; sie werden dieser Person nicht wieder vorgeschlagen" />
                                         <Button Content="Ignorieren" Command="{Binding IgnoreCommand}" Margin="0,0,6,4" MinWidth="0"
-                                                ToolTip="Fremde oder Fehlerkennungen ausblenden (markierte Gesichter, bei einer Gruppe sonst die ganze Gruppe)" />
+                                                ToolTip="Fremde oder Fehlerkennungen ausblenden (die ausgewählten Gesichter)" />
                                         <Button Content="Fotos zeigen" Command="{Binding ShowPhotosCommand}" Margin="0,0,6,4" MinWidth="0"
                                                 Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
                                                 ToolTip="Alle Bilder dieser Person im Tab Erkennung zeigen, mit Ort und Zeit kombinierbar" />
                                         <Button Content="Name löschen" Command="{Binding DeletePersonCommand}" Margin="0,0,0,4" MinWidth="0"
                                                 Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}" />
                                     </WrapPanel>
-                                    <TextBlock Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Text="Ohne Markierung gilt eine Aktion für alle Gesichter. Gesichter anklicken (Strg oder Umschalt für mehrere), um nur diese zu benennen oder zu entfernen. Doppelklick öffnet das Bild." />
+                                    <TextBlock Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding HintText}" />
                                 </StackPanel>
-                                <ListBox ItemsSource="{Binding Faces}" SelectionMode="Extended" BorderThickness="0" Background="Transparent"
+                                <ListBox ItemsSource="{Binding Faces}" BorderThickness="0" Background="Transparent"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.Style>
+                                        <!-- in a group a click toggles one face (all start selected); elsewhere Ctrl/Shift pick several -->
+                                        <Style TargetType="ListBox">
+                                            <Setter Property="SelectionMode" Value="Extended" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPickMode}" Value="True">
+                                                    <Setter Property="SelectionMode" Value="Multiple" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ListBox.Style>
                                     <ListBox.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <WrapPanel />
@@ -780,6 +798,15 @@
                                                             <DataTrigger Binding="{Binding IsSuggestion}" Value="True">
                                                                 <Setter Property="BorderBrush" Value="#3B82F6" />
                                                             </DataTrigger>
+                                                            <!-- deselected in a group: someone else, goes to Unbekannt when the group is named -->
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding PickMode}" Value="True" />
+                                                                    <Condition Binding="{Binding IsSelected}" Value="False" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Opacity" Value="0.35" />
+                                                                <Setter Property="BorderBrush" Value="#C62828" />
+                                                            </MultiDataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Border.Style>

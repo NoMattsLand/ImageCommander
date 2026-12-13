@@ -80,10 +80,13 @@ Everything runs on this PC; no picture leaves it.
   renamed, moved or copied pictures are not scanned again. The first run takes roughly 15–30 minutes for 50,000
   pictures; later runs, and the run after every sync, only scan new pictures. Pictures Windows cannot decode
   (e.g. HEIC without the HEIF extension) are counted as unreadable and not tried again.
-- **Naming**: pick an unnamed group, type a name, **Benennen**. A name that already exists joins both; that is how
-  several groups of the same person become one. Faces of new pictures that look like a named person are suggested
+- **Naming**: pick an unnamed group, type a name, **Benennen**. All faces of a group start selected; click a wrong
+  face to deselect it (it is dimmed with a red border). Only the selected faces get the name; the deselected ones leave
+  the group, go to **Unbekannt** and are not suggested for that person again. **Unbekannt** (top of the group list)
+  holds every unnamed face that is in no group; select faces there and name them by hand. A name that already
+  exists joins both; that is how several groups of the same person become one. Faces of new pictures that look like a named person are suggested
   for that person (blue border, "zu prüfen") until you **Bestätigen** them. **Nicht diese Person** removes a face
-  and keeps it from being suggested for that person again; **Ignorieren** hides strangers. Click faces (Ctrl or Shift
+  and keeps it from being suggested for that person again; **Ignorieren** hides the selected faces (strangers, misdetections). For a person, click faces (Ctrl or Shift
   for several) to act on just those.
 - **Fotos zeigen** opens the person's pictures in Erkennung, where the person combines with place and time.
 

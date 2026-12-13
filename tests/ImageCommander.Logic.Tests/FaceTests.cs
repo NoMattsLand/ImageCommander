@@ -276,6 +276,36 @@ public sealed class FaceTests : IDisposable
     }
 
     [Fact]
+    public void Faces_taken_out_of_a_named_group_go_to_unknown()
+    {
+        for (int i = 0; i < 3; i++) Write($@"2024\p1_{i}.jpg", $"person1 shot{i}");
+        Write(@"2024\alone.jpg", "person2 alone");
+        var index = Index();
+        PhotoIndexer.Run(index, _root, false, null);
+        FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+        FaceClusterer.Refresh(index);
+        var group = index.FaceGroups().Single();
+        var faces = index.FacesOfGroup(group.Cluster);
+        Assert.Equal(3, faces.Count);
+        Assert.Single(index.UnknownFaces()); // the single face of person 2 is in no group
+
+        // the user deselects one face before naming the group
+        var wrong = faces[2].Id;
+        long julia = index.NameFaces([faces[0].Id, faces[1].Id], "Julia", notThem: [wrong]);
+
+        Assert.Empty(index.FaceGroups());
+        Assert.Equal(2, index.UnknownFaceCount());
+        Assert.Contains(index.UnknownFaces(), f => f.Id == wrong);
+        Assert.Equal(2, index.Persons().Single().Faces);
+        Assert.Equal(0, FaceClusterer.SuggestPersons(index)); // not suggested for Julia again
+        Assert.Contains((wrong, julia), index.Rejections());
+
+        // named by hand later
+        index.NameFaces([wrong], "Tom");
+        Assert.Equal(1, index.UnknownFaceCount());
+    }
+
+    [Fact]
     public void Hidden_person_hides_every_picture_showing_them()
     {
         Write(@"2023\alone.jpg", "person1 alone");
