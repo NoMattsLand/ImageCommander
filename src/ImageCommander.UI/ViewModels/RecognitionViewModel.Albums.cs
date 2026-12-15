@@ -48,10 +48,11 @@ public sealed partial class RecognitionViewModel
 {
     private long? _albumId;
     private string _albumName = "";
+    private List<AlbumInfo> _albumInfos = [];
     private bool _albumsCheckedOnStart;
     private readonly SemaphoreSlim _albumSyncGate = new(1, 1);
 
-    /// <summary>"Alle Bilder" and the albums.</summary>
+    /// <summary>"Alle Bilder" and the albums that still have pictures under the other filters.</summary>
     public ObservableCollection<AlbumItem> Albums { get; } = new();
 
     /// <summary>The albums only, for "Zu Album hinzufügen".</summary>
@@ -117,25 +118,26 @@ public sealed partial class RecognitionViewModel
         }
     }
 
+    /// <summary>Shows only the album's pictures. Album and year are alternatives: choosing an album drops the dates.</summary>
     internal void ApplyAlbum(AlbumItem item)
     {
         _albumId = item.Id;
         _albumName = item.Name;
+        if (item.Id != null && (_from != null || _to != null))
+        {
+            _from = _to = null;
+            OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To));
+        }
         SyncSelection();
         _ = SearchAsync();
     }
 
+    /// <summary>Keeps the albums for "Zu Album hinzufügen" and the album list (built with the filter counts).</summary>
     private void FillAlbums(List<AlbumInfo> albums)
     {
-        Albums.Clear();
+        _albumInfos = albums;
         AlbumTargets.Clear();
-        if (albums.Count > 0) Albums.Add(new AlbumItem(null, "", 0, this));
-        foreach (var a in albums)
-        {
-            var item = new AlbumItem(a.Id, a.Name, a.Pictures, this);
-            Albums.Add(item);
-            AlbumTargets.Add(item);
-        }
+        foreach (var a in albums) AlbumTargets.Add(new AlbumItem(a.Id, a.Name, a.Pictures, this));
         if (_albumId is { } current && albums.FirstOrDefault(a => a.Id == current) is { } still) _albumName = still.Name;
         else _albumId = null; // deleted
         OnPropertyChanged(nameof(HasAlbums));
@@ -148,8 +150,7 @@ public sealed partial class RecognitionViewModel
         {
             var albums = await Task.Run(() => new PhotoIndex(db).Albums());
             FillAlbums(albums);
-            _selectedAlbum = null;
-            SyncSelection();
+            await UpdateFacetsAsync();
         }
         catch (Exception ex)
         {

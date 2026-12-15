@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -38,8 +38,12 @@ public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, boo
     public ImageSource? Thumbnail { get; } = PeopleViewModel.ToImage(face.Thumbnail);
     /// <summary>Suggested for the shown person by similarity, not yet confirmed (faces of unnamed groups never are).</summary>
     public bool IsSuggestion { get; } = ofPerson && !face.Confirmed;
+    /// <summary>Confirmed face of the shown person.</summary>
+    public bool IsConfirmed { get; } = ofPerson && face.Confirmed;
     public string? FullPath { get; } = face.RelativePath is { } p ? Path.Combine(root, p) : null;
-    public string ToolTip => $"{Face.Taken:dd.MM.yyyy}  ·  {Face.RelativePath}" + (IsSuggestion ? "\nVorschlag: noch nicht bestätigt" : "")
+    public string ToolTip => $"{Face.Taken:dd.MM.yyyy}  ·  {Face.RelativePath}"
+        + (IsSuggestion ? "\nVorschlag: noch nicht bestätigt" : IsConfirmed ? "\nBestätigt" : "")
+        + (PickMode || IsSuggestion || IsConfirmed ? "\nRechtsklick: gehört nicht dazu (rotes X), erneut: doch" : "")
         + "\nAuf einen Namen links ziehen ordnet das Gesicht (oder alle markierten) dieser Person zu.";
 
     private bool _isPreview;
@@ -47,7 +51,24 @@ public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, boo
     public bool IsPreview { get => _isPreview; set => Set(ref _isPreview, value); }
 
     private bool _isSelected = pickMode;
-    public bool IsSelected { get => _isSelected; set => Set(ref _isSelected, value); }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set { if (Set(ref _isSelected, value) && PickMode) OnPropertyChanged(nameof(IsRejected)); }
+    }
+
+    private bool _rejectedFromPerson;
+    /// <summary>Marked with a red X: not this person (a face of a person), or someone else (a face of a group,
+    /// where it is the same as deselected). Applied by Speichern or Benennen.</summary>
+    public bool IsRejected
+    {
+        get => PickMode ? !IsSelected : _rejectedFromPerson;
+        set
+        {
+            if (PickMode) IsSelected = !value;
+            else Set(ref _rejectedFromPerson, value);
+        }
+    }
 }
 
 public sealed class PeopleViewModel : ObservableObject
@@ -74,9 +95,8 @@ public sealed class PeopleViewModel : ObservableObject
         NameCommand = new RelayCommand(() => _ = NameAsync(),
             () => Current != null && !string.IsNullOrWhiteSpace(NameText) && (Current.IsPerson || HasSelection));
         IgnoreCommand = new RelayCommand(() => _ = IgnoreAsync(), () => Current != null && HasSelection);
-        NotThisPersonCommand = new RelayCommand(() => _ = ChangeAsync(ix => ix.RemoveFromPerson(SelectedIds())),
-            () => Current?.IsPerson == true && HasSelection);
-        ConfirmCommand = new RelayCommand(() => _ = ConfirmAsync(), () => Current?.IsPerson == true && Faces.Any(f => f.IsSuggestion));
+        SaveCommand = new RelayCommand(() => _ = SaveAsync(), () => Current?.IsPerson == true && !IsBusy
+            && Faces.Any(f => f.IsRejected || f.IsSuggestion));
         DeletePersonCommand = new RelayCommand(DeletePerson, () => Current?.IsPerson == true);
         ShowPhotosCommand = new RelayCommand(ShowPhotos, () => Current?.IsPerson == true);
         OpenFaceCommand = new RelayCommand<FaceViewModel>(f => Open(f?.FullPath));
@@ -101,8 +121,7 @@ public sealed class PeopleViewModel : ObservableObject
     public ICommand CancelCommand { get; }
     public ICommand NameCommand { get; }
     public ICommand IgnoreCommand { get; }
-    public ICommand NotThisPersonCommand { get; }
-    public ICommand ConfirmCommand { get; }
+    public ICommand SaveCommand { get; }
     public ICommand DeletePersonCommand { get; }
     public ICommand ShowPhotosCommand { get; }
     public ICommand OpenFaceCommand { get; }
@@ -209,7 +228,11 @@ public sealed class PeopleViewModel : ObservableObject
           "Benennen gibt nur den ausgewählten den Namen; die abgewählten kommen zu Unbekannt und werden dieser Person nicht vorgeschlagen. Doppelklick öffnet das Bild."
         : Current?.IsUnknown == true
             ? "Gesichter ohne Gruppe. Anklicken (Strg oder Umschalt für mehrere), Namen eingeben und Benennen. Doppelklick öffnet das Bild."
-            : "Ohne Markierung gilt eine Aktion für alle Gesichter. Gesichter anklicken (Strg oder Umschalt für mehrere), um nur diese zu benennen oder zu entfernen. Doppelklick öffnet das Bild.";
+            : Current?.IsPerson == true
+                ? "Blaues ? = Vorschlag, noch zu bestätigen. Grüner Haken = bestätigt. Rechtsklick auf ein Gesicht, das nicht dazugehört: " +
+                  "rotes X (erneut rechtsklicken nimmt es zurück). Speichern bestätigt alle Vorschläge ohne X und entfernt die mit X; " +
+                  "sie werden dieser Person nicht wieder vorgeschlagen. Doppelklick öffnet das Bild."
+                : "Ohne Markierung gilt eine Aktion für alle Gesichter. Gesichter anklicken (Strg oder Umschalt für mehrere), um nur diese zu benennen oder zu entfernen. Doppelklick öffnet das Bild.";
 
     private string _nameText = "";
     /// <summary>Name typed or picked for the shown group or person (an existing name merges).</summary>
@@ -404,8 +427,9 @@ public sealed class PeopleViewModel : ObservableObject
             bool pick = !entry.IsPerson && !entry.IsUnknown;
             foreach (var f in faces) Faces.Add(new FaceViewModel(f, root, entry.IsPerson, pick));
             int open = Faces.Count(f => f.IsSuggestion);
+            UpdateSaveText();
             FacesText = entry.IsPerson
-                ? $"{entry.Name}: {entry.Count} Bilder" + (open > 0 ? $", {open:N0} vorgeschlagene Gesichter zuerst (blau umrandet)" : "")
+                ? $"{entry.Name}: {entry.Count} Bilder" + (open > 0 ? $", {open:N0} noch zu bestätigen (blaues ?, zuerst)" : ", alle bestätigt")
                 : entry.IsUnknown ? $"Unbekannt: {entry.Count} Gesichter ohne Namen und ohne Gruppe, die neuesten zuerst"
                 : $"{entry.Name}: {entry.Count} Gesichter, noch ohne Namen";
             PageText = entry.FaceCount > PageSize
@@ -584,10 +608,48 @@ public sealed class PeopleViewModel : ObservableObject
         return selected.Count == 0 ? Task.CompletedTask : ChangeAsync(index => index.IgnoreFaces(selected));
     }
 
-    private Task ConfirmAsync()
+    /// <summary>Whether a face can get the red X (not in "Unbekannt": there is nothing to reject it from).</summary>
+    public static bool CanReject(FaceViewModel face) => face.PickMode || face.IsSuggestion || face.IsConfirmed;
+
+    /// <summary>Right mouse button on a face (held and moved over more faces): sets the red X on or off.</summary>
+    public void SetRejected(FaceViewModel face, bool rejected)
     {
-        var ids = HasSelection ? SelectedIds() : Faces.Where(f => f.IsSuggestion).Select(f => f.Id).ToList();
-        return ChangeAsync(index => index.ConfirmFaces(ids));
+        if (!CanReject(face) || face.IsRejected == rejected) return;
+        face.IsRejected = rejected;
+        UpdateSaveText();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private string _saveText = "Speichern";
+    /// <summary>"Speichern (12 bestätigen, 3 entfernen)".</summary>
+    public string SaveText { get => _saveText; private set => Set(ref _saveText, value); }
+
+    private void UpdateSaveText()
+    {
+        int confirm = Faces.Count(f => f.IsSuggestion && !f.IsRejected);
+        int remove = Faces.Count(f => f.IsRejected);
+        var parts = new List<string>();
+        if (confirm > 0) parts.Add($"{confirm:N0} bestätigen");
+        if (remove > 0) parts.Add($"{remove:N0} entfernen");
+        SaveText = parts.Count == 0 ? "Speichern" : $"Speichern ({string.Join(", ", parts)})";
+    }
+
+    /// <summary>The faces of the shown person on this page: suggestions without X are confirmed, faces with X removed
+    /// (and not suggested for this person again).</summary>
+    private async Task SaveAsync()
+    {
+        if (Current is not { IsPerson: true } entry) return;
+        var confirm = Faces.Where(f => f.IsSuggestion && !f.IsRejected).Select(f => f.Id).ToList();
+        var remove = Faces.Where(f => f.IsRejected).Select(f => f.Id).ToList();
+        if (confirm.Count == 0 && remove.Count == 0) return;
+        bool done = await ChangeAsync(index =>
+        {
+            if (remove.Count > 0) index.RemoveFromPerson(remove);
+            if (confirm.Count > 0) index.ConfirmFaces(confirm);
+        });
+        if (!done) return;
+        Status = $"{entry.Name}: {confirm.Count:N0} bestätigt, {remove.Count:N0} entfernt.";
+        _main.Log($"Personen: {Status}");
     }
 
     private void DeletePerson()

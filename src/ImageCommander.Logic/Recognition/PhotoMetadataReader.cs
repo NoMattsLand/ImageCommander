@@ -18,7 +18,8 @@ public enum DateSource
     FileDate = 2,
 }
 
-public sealed record PhotoMetadata(DateTime Taken, DateSource Source, double? Latitude, double? Longitude);
+/// <param name="Details">Resolution, camera and exposure, read from the same metadata.</param>
+public sealed record PhotoMetadata(DateTime Taken, DateSource Source, double? Latitude, double? Longitude, PictureDetails? Details = null);
 
 /// <summary>Reads capture time and GPS position from JPEG/HEIC/PNG (EXIF) and MP4/MOV (QuickTime) files.</summary>
 public static partial class PhotoMetadataReader
@@ -29,13 +30,20 @@ public static partial class PhotoMetadataReader
 
     /// <summary>Reads the file's metadata. Throws <see cref="IOException"/> if the file cannot be opened;
     /// a file whose metadata cannot be parsed falls back to the file name or file date.</summary>
-    public static PhotoMetadata Read(string path, DateTime? now = null)
+    /// <param name="content">The file's bytes if already read (the analysis rates the picture from them too),
+    /// so the file is not read a second time.</param>
+    public static PhotoMetadata Read(string path, DateTime? now = null, byte[]? content = null)
     {
         var today = now ?? DateTime.Now;
         IReadOnlyList<MetadataExtractor.Directory> dirs;
         try
         {
-            dirs = ImageMetadataReader.ReadMetadata(path);
+            if (content != null)
+            {
+                using var stream = new MemoryStream(content, writable: false);
+                dirs = ImageMetadataReader.ReadMetadata(stream);
+            }
+            else dirs = ImageMetadataReader.ReadMetadata(path);
         }
         catch (ImageProcessingException)
         {
@@ -47,14 +55,15 @@ public static partial class PhotoMetadataReader
         }
 
         var (lat, lon) = ReadLocation(dirs);
+        var details = PictureDetails.From(dirs, content?.LongLength ?? new FileInfo(path).Length);
 
         if (ReadTaken(dirs) is { } taken && FileNameDate.IsPlausibleYear(taken.Year, today))
-            return new PhotoMetadata(taken, DateSource.Exif, lat, lon);
+            return new PhotoMetadata(taken, DateSource.Exif, lat, lon, details);
 
         if (FileNameDate.TryParse(Path.GetFileName(path), out var fromName, out _, today))
-            return new PhotoMetadata(fromName, DateSource.FileName, lat, lon);
+            return new PhotoMetadata(fromName, DateSource.FileName, lat, lon, details);
 
-        return new PhotoMetadata(File.GetLastWriteTime(path), DateSource.FileDate, lat, lon);
+        return new PhotoMetadata(File.GetLastWriteTime(path), DateSource.FileDate, lat, lon, details);
     }
 
     private static DateTime? ReadTaken(IReadOnlyList<MetadataExtractor.Directory> dirs)

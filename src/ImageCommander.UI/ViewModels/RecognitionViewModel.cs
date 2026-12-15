@@ -61,25 +61,59 @@ public sealed class PhotoHitViewModel(string root, PhotoHit hit, RecognitionView
 
     public bool HasLocation => Hit.Latitude != null;
 
+    /// <summary>The rating for the preview, e.g. "Bewertung 5,8 von 10 · unscharf"; empty if not rated yet.</summary>
+    public string QualityText => Hit.Aesthetic is { } a
+        ? $"Bewertung {a.ToString("0.0", CultureInfo.CurrentCulture)} von 10"
+          + (Hit.Sharpness < Logic.Recognition.Quality.PictureQuality.BlurThreshold ? "  ·  unscharf" : "")
+        : "";
+
     public string CoordinatesText => Hit.Latitude is { } lat && Hit.Longitude is { } lon
         ? string.Create(CultureInfo.InvariantCulture, $"{lat:0.00000}, {lon:0.00000}")
         : "";
+
+    private Logic.Recognition.PictureDetails? _details = hit.Details;
+    /// <summary>Resolution, camera and exposure: stored by the analysis, or read from the file for the preview
+    /// if the picture was analysed before details were stored.</summary>
+    public Logic.Recognition.PictureDetails? Details
+    {
+        get => _details;
+        internal set
+        {
+            if (!Set(ref _details, value)) return;
+            OnPropertyChanged(nameof(DetailsText));
+            OnPropertyChanged(nameof(ExifText));
+            OnPropertyChanged(nameof(HasExif));
+        }
+    }
+
+    /// <summary>"3000 × 4000 (12,0 MP) · 3,6 MB", then camera and lens, then exposure; one per line.</summary>
+    public string DetailsText
+    {
+        get
+        {
+            if (Details is not { } d) return "";
+            var first = new List<string>();
+            if (d.ResolutionText is { } res) first.Add(res);
+            if (d.Duration is { } length) first.Add(length.TotalHours >= 1 ? length.ToString(@"h\:mm\:ss") : length.ToString(@"m\:ss"));
+            first.Add(Logic.Import.PhoneImporter.FormatBytes(d.FileSize));
+            var lines = new List<string> { string.Join("  ·  ", first) };
+            var camera = string.Join("  ·  ", new[] { d.Camera, d.Lens }.Where(s => s != null));
+            if (camera.Length > 0) lines.Add(camera);
+            if (d.Exposure != null) lines.Add(d.Exposure);
+            if (d.OrientationText != null) lines.Add(d.OrientationText);
+            return string.Join("\n", lines);
+        }
+    }
+
+    /// <summary>All EXIF and GPS tags, one per line.</summary>
+    public string ExifText => Details == null ? "" : string.Join("\n", Details.ExifLines());
+    public bool HasExif => Details?.Exif != null;
 }
 
 /// <summary>One row of the tile view: the list of rows is virtualized, so only rows on screen exist.</summary>
 public sealed class TileRow(IReadOnlyList<PhotoHitViewModel> items)
 {
     public IReadOnlyList<PhotoHitViewModel> Items { get; } = items;
-}
-
-/// <summary>An entry of the year or place list. Selecting it applies the filter; it is shown selected
-/// exactly while its filter is the active one.</summary>
-public sealed class FilterItem(string label, string count, Action apply, Func<bool> isActive)
-{
-    public string Label { get; } = label;
-    public string Count { get; } = count;
-    public ICommand ApplyCommand { get; } = new RelayCommand(apply);
-    public bool IsActive => isActive();
 }
 
 public sealed partial class RecognitionViewModel : ObservableObject
@@ -98,17 +132,13 @@ public sealed partial class RecognitionViewModel : ObservableObject
     {
         _main = main;
         _dispatcher = dispatcher;
-        IndexCommand = new RelayCommand(() => StartIndex(automatic: false), () => !IsBusy && _main.People?.IsBusy != true);
+        AnalyzeCommand = new RelayCommand(() => _running = AnalyzeAsync(AnalyzeTimeAndPlace, RatingChosen, rereadAll: false, automatic: false),
+            () => !IsBusy && _main.People?.IsBusy != true && (AnalyzeTimeAndPlace || RatingChosen));
+        RereadAllCommand = new RelayCommand(RereadAll,
+            () => !IsBusy && _main.People?.IsBusy != true && AnalyzeTimeAndPlace);
         CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsBusy);
         DownloadGeoCommand = new RelayCommand(() => _running = DownloadGeoAsync(), () => !IsBusy && !IsGeoAvailable);
         SearchCommand = new RelayCommand(() => _ = SearchAsync());
-        ResetCommand = new RelayCommand(() =>
-        {
-            _placeText = ""; _from = null; _to = null; _onlyWithLocation = false; _personId = null; _albumId = null;
-            OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To)); OnPropertyChanged(nameof(OnlyWithLocation));
-            SyncSelection();
-            _ = SearchAsync();
-        });
         Thumbnails = new ThumbnailLoader(dispatcher);
         _tileSize = Math.Clamp(_main.Viewer.TileSize, MinTileSize, MaxTileSize);
         UpdateDecodeSize();
@@ -117,13 +147,18 @@ public sealed partial class RecognitionViewModel : ObservableObject
         ShowInExplorerCommand = new RelayCommand(() => Explorer($"/select,\"{Selected?.FullPath}\""), () => Selected != null);
         OpenMapCommand = new RelayCommand(OpenMap, () => Selected?.HasLocation == true);
         InitAlbums();
+        InitFilters();
+        InitQuality();
     }
 
-    public ICommand IndexCommand { get; }
+    /// <summary>Time and place and/or rating, as chosen with the two check boxes, in one pass.</summary>
+    public ICommand AnalyzeCommand { get; }
+    /// <summary>Like <see cref="AnalyzeCommand"/>, but reads every file again, not only new and changed ones;
+    /// faces, names, albums and ratings are kept.</summary>
+    public ICommand RereadAllCommand { get; }
     public ICommand CancelCommand { get; }
     public ICommand DownloadGeoCommand { get; }
     public ICommand SearchCommand { get; }
-    public ICommand ResetCommand { get; }
     public ICommand OpenFileCommand { get; }
     public ICommand ShowInExplorerCommand { get; }
     public ICommand OpenMapCommand { get; }
@@ -132,9 +167,6 @@ public sealed partial class RecognitionViewModel : ObservableObject
     internal ThumbnailLoader Thumbnails { get; }
 
     public ObservableCollection<PhotoHitViewModel> Results { get; } = new();
-    public ObservableCollection<FilterItem> Years { get; } = new();
-    public ObservableCollection<FilterItem> Places { get; } = new();
-    public ObservableCollection<FilterItem> Persons { get; } = new();
 
     internal string DatabasePath => Path.Combine(_main.DestinationRoot, PhotoIndex.FileName);
 
@@ -170,88 +202,6 @@ public sealed partial class RecognitionViewModel : ObservableObject
 
     private string _stats = "";
     public string Stats { get => _stats; private set => Set(ref _stats, value); }
-
-    // ---- search ---------------------------------------------------------------------------
-
-    private string _placeText = "";
-    public string PlaceText { get => _placeText; set { if (Set(ref _placeText, value)) SyncSelection(); } }
-
-    private DateTime? _from;
-    public DateTime? From { get => _from; set { if (Set(ref _from, value)) SyncSelection(); } }
-
-    private DateTime? _to;
-    public DateTime? To { get => _to; set { if (Set(ref _to, value)) SyncSelection(); } }
-
-    private FilterItem? _selectedYear;
-    /// <summary>Selected entry of the year list; selecting one applies its date filter.</summary>
-    public FilterItem? SelectedYear
-    {
-        get => _selectedYear;
-        set
-        {
-            if (value != null && !value.IsActive) value.ApplyCommand.Execute(null);
-            SyncSelection();
-        }
-    }
-
-    private long? _personId;
-    private string _personName = "";
-
-    private FilterItem? _selectedPerson;
-    /// <summary>Selected entry of the person list; selecting one shows only pictures with that person.</summary>
-    public FilterItem? SelectedPerson
-    {
-        get => _selectedPerson;
-        set
-        {
-            if (value != null && !value.IsActive) value.ApplyCommand.Execute(null);
-            SyncSelection();
-        }
-    }
-
-    /// <summary>Shows all pictures of a person (from the Personen tab).</summary>
-    public void ShowPerson(long personId, string name)
-    {
-        _placeText = ""; _from = null; _to = null;
-        OnPropertyChanged(nameof(PlaceText)); OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To));
-        _personId = personId;
-        _personName = name;
-        _albumId = null;
-        SyncSelection();
-        _ = SearchAsync();
-    }
-
-    private FilterItem? _selectedPlace;
-    /// <summary>Selected entry of the place list; selecting one puts the place into the search field.</summary>
-    public FilterItem? SelectedPlace
-    {
-        get => _selectedPlace;
-        set
-        {
-            if (value != null && !value.IsActive) value.ApplyCommand.Execute(null);
-            SyncSelection();
-        }
-    }
-
-    /// <summary>Marks the list entries that match the current filter (none if the dates or the text were
-    /// typed by hand and match no entry).</summary>
-    private void SyncSelection()
-    {
-        var year = Years.FirstOrDefault(i => i.IsActive);
-        if (!ReferenceEquals(year, _selectedYear)) { _selectedYear = year; OnPropertyChanged(nameof(SelectedYear)); }
-        var place = Places.FirstOrDefault(i => i.IsActive);
-        if (!ReferenceEquals(place, _selectedPlace)) { _selectedPlace = place; OnPropertyChanged(nameof(SelectedPlace)); }
-        var person = Persons.FirstOrDefault(i => i.IsActive);
-        if (!ReferenceEquals(person, _selectedPerson)) { _selectedPerson = person; OnPropertyChanged(nameof(SelectedPerson)); }
-        var album = Albums.FirstOrDefault(i => i.IsActive);
-        if (!ReferenceEquals(album, _selectedAlbum)) { _selectedAlbum = album; OnPropertyChanged(nameof(SelectedAlbum)); }
-        OnPropertyChanged(nameof(IsAlbumFilterActive));
-        OnPropertyChanged(nameof(RemoveFromAlbumHeader));
-        OnPropertyChanged(nameof(SyncAlbumsText));
-    }
-
-    private bool _onlyWithLocation;
-    public bool OnlyWithLocation { get => _onlyWithLocation; set { if (Set(ref _onlyWithLocation, value)) _ = SearchAsync(); } }
 
     private string _resultText = "";
     public string ResultText { get => _resultText; private set => Set(ref _resultText, value); }
@@ -402,15 +352,15 @@ public sealed partial class RecognitionViewModel : ObservableObject
         }
     }
 
-    /// <summary>0 newest first, 1 oldest first.</summary>
+    /// <summary>0 newest first, 1 oldest first, 2 best rated first.</summary>
     public int SortIndex
     {
-        get => _main.Viewer.OldestFirst ? 1 : 0;
+        get => _main.Viewer.BestFirst ? 2 : _main.Viewer.OldestFirst ? 1 : 0;
         set
         {
-            bool oldest = value == 1;
-            if (_main.Viewer.OldestFirst == oldest) return;
-            _main.Viewer.OldestFirst = oldest;
+            if (value == SortIndex) return;
+            _main.Viewer.BestFirst = value == 2;
+            _main.Viewer.OldestFirst = value == 1;
             _main.SaveSettings();
             OnPropertyChanged();
             _ = SearchAsync();
@@ -504,10 +454,11 @@ public sealed partial class RecognitionViewModel : ObservableObject
     public async Task LoadAsync()
     {
         UpdateGeoStatus(null);
+        UpdateQualityStatus();
         if (IsGeoAvailable) _ = GetGeocoderAsync();
         if (!File.Exists(DatabasePath))
         {
-            Results.Clear(); Years.Clear(); Places.Clear(); Persons.Clear(); FillAlbums([]);
+            Results.Clear(); Years.Clear(); Places.Clear(); Persons.Clear(); Albums.Clear(); FillAlbums([]);
             Stats = "";
             ResultText = "";
             return;
@@ -543,127 +494,6 @@ public sealed partial class RecognitionViewModel : ObservableObject
         return _geocoder;
     }
 
-    /// <summary>Reloads the year, place and person lists, e.g. after people were named.</summary>
-    public Task RefreshAsync() => RefreshListsAsync();
-
-    private async Task RefreshListsAsync()
-    {
-        var db = DatabasePath;
-        if (!File.Exists(db)) return;
-        try
-        {
-            var (stats, years, places, persons, albums) = await Task.Run(() =>
-            {
-                var index = new PhotoIndex(db);
-                return (index.Stats(), index.Years(), index.Places(300), index.Persons(), index.Albums());
-            });
-
-            Stats = $"{stats.Photos:N0} Bilder im Index  ·  {stats.WithLocation:N0} mit GPS ({stats.WithPlace:N0} mit Ort)  ·  " +
-                    $"Zeit aus Kamera {stats.FromExif:N0}, Dateiname {stats.FromFileName:N0}, Dateidatum {stats.FromFileDate:N0}";
-
-            Years.Clear();
-            Years.Add(new FilterItem("Alle Jahre", years.Sum(y => y.Count).ToString("N0"), ClearDates, () => From == null && To == null));
-            foreach (var y in years)
-            {
-                var year = y.Year;
-                Years.Add(new FilterItem(year.ToString(CultureInfo.InvariantCulture), y.Count.ToString("N0"), () =>
-                {
-                    From = new DateTime(year, 1, 1);
-                    To = new DateTime(year, 12, 31);
-                    _ = SearchAsync();
-                }, () => From == new DateTime(year, 1, 1) && To == new DateTime(year, 12, 31)));
-            }
-
-            Places.Clear();
-            foreach (var p in places)
-            {
-                var name = p.Place;
-                Places.Add(new FilterItem(p.Country != null ? $"{p.Place}, {p.Country}" : p.Place, p.Count.ToString("N0"), () =>
-                {
-                    PlaceText = name;
-                    _ = SearchAsync();
-                }, () => string.Equals(PlaceText.Trim(), name, StringComparison.OrdinalIgnoreCase)));
-            }
-
-            Persons.Clear();
-            if (persons.Count > 0)
-                Persons.Add(new FilterItem("Alle Personen", "", () => { _personId = null; SyncSelection(); _ = SearchAsync(); }, () => _personId == null));
-            foreach (var p in persons.Where(p => p.Photos > 0))
-            {
-                var (id, name) = (p.Id, p.Name);
-                Persons.Add(new FilterItem(name, p.Photos.ToString("N0"), () =>
-                {
-                    _personId = id;
-                    _personName = name;
-                    SyncSelection();
-                    _ = SearchAsync();
-                }, () => _personId == id));
-            }
-            if (_personId is { } current && persons.FirstOrDefault(p => p.Id == current) is { } still) _personName = still.Name;
-            else _personId = null; // deleted or merged
-
-            FillAlbums(albums);
-
-            _selectedYear = _selectedPlace = _selectedPerson = null;
-            _selectedAlbum = null;
-            SyncSelection();
-        }
-        catch (Exception ex)
-        {
-            Stats = $"Index kann nicht gelesen werden: {ex.Message}";
-        }
-    }
-
-    /// <summary>Removes the date filter: search in all years.</summary>
-    private void ClearDates()
-    {
-        From = null;
-        To = null;
-        _ = SearchAsync();
-    }
-
-    private string ScopeText => (_albumId != null ? $"im Album „{_albumName}“ " : "")
-        + (_personId != null ? $"mit {_personName} " : "") + DateScopeText;
-
-    private string DateScopeText => (From, To) switch
-    {
-        (null, null) => "in allen Jahren",
-        ({ } f, { } t) when f.Month == 1 && f.Day == 1 && t.Year == f.Year && t.Month == 12 && t.Day == 31 => $"im Jahr {f.Year}",
-        ({ } f, { } t) => $"vom {f:dd.MM.yyyy} bis {t:dd.MM.yyyy}",
-        ({ } f, null) => $"ab {f:dd.MM.yyyy}",
-        (null, { } t) => $"bis {t:dd.MM.yyyy}",
-    };
-
-    public async Task SearchAsync()
-    {
-        var db = DatabasePath;
-        if (!File.Exists(db))
-        {
-            ResultText = "Noch kein Index. Zuerst \"Fotos analysieren\".";
-            return;
-        }
-
-        var root = _main.DestinationRoot;
-        var query = new PhotoQuery(PlaceText, From, To, OnlyWithLocation, ResultLimit, _personId, _main.Viewer.OldestFirst, _albumId);
-        try
-        {
-            var (hits, total) = await Task.Run(() => new PhotoIndex(db).Search(query));
-            Selected = null;
-            Results.Clear();
-            foreach (var h in hits) Results.Add(new PhotoHitViewModel(root, h, this));
-            TileRows = [];
-            RebuildRows();
-            ResultText = total == 0 ? $"Keine Treffer {ScopeText}."
-                : total > hits.Count ? $"{total:N0} Treffer {ScopeText}, die {(query.OldestFirst ? "ältesten" : "neuesten")} {hits.Count:N0} werden angezeigt."
-                : $"{total:N0} Treffer {ScopeText}";
-            Selected = Results.FirstOrDefault();
-        }
-        catch (Exception ex)
-        {
-            ResultText = $"Suche fehlgeschlagen: {ex.Message}";
-        }
-    }
-
     // ---- analysing ------------------------------------------------------------------------
 
     /// <summary>Brings the index up to date. Called by the button and automatically after a sync copied pictures.</summary>
@@ -674,63 +504,11 @@ public sealed partial class RecognitionViewModel : ObservableObject
     {
         if (IsBusy) return Task.CompletedTask;
         if (automatic && !File.Exists(DatabasePath)) return Task.CompletedTask; // the first, long run is started by the user
-        return _running = IndexAsync(automatic);
+        return _running = AnalyzeAsync(timeAndPlace: true, rating: false, rereadAll: false, automatic);
     }
 
     /// <summary>Stops a running analysis (used by the Personen tab, which runs it before the face scan).</summary>
     public void Cancel() => _cts?.Cancel();
-
-    private async Task IndexAsync(bool automatic)
-    {
-        var root = _main.DestinationRoot;
-        var db = DatabasePath;
-        var includeVideos = _main.IncludeVideos;
-        using var cts = new CancellationTokenSource();
-        _cts = cts;
-        IsBusy = true;
-        Progress = 0;
-        Status = "Suche Dateien…";
-        _main.Log($"Bilder: Analyse gestartet{(automatic ? " (nach Synch)" : "")}.");
-
-        try
-        {
-            var geocoder = await GetGeocoderAsync();
-            var result = await Task.Run(() => PhotoIndexer.Run(
-                new PhotoIndex(db), root, includeVideos, geocoder,
-                progress: p => _dispatcher.BeginInvoke(() => ShowProgress(p)),
-                log: m => _main.Log($"Bilder: {m}"),
-                ct: cts.Token));
-
-            var counts = $"{result.Files:N0} Dateien, {result.Read:N0} neu gelesen, {result.Unchanged:N0} unverändert"
-                + (result.PlacesAssigned > 0 ? $", {result.PlacesAssigned:N0} Orte zugeordnet" : "")
-                + (result.Removed > 0 ? $", {result.Removed:N0} entfernt" : "")
-                + (result.Failed > 0 ? $", {result.Failed:N0} nicht lesbar" : "");
-            Status = result.Completed ? $"Fertig. {counts}." : $"{result.Error}. {counts}. Bereits Gelesenes ist gespeichert.";
-            _main.Log($"Bilder: {Status}");
-        }
-        catch (Exception ex)
-        {
-            Status = $"Fehler: {ex.Message}";
-            _main.Log($"Bilder: {Status}");
-        }
-        finally
-        {
-            IsBusy = false;
-            ProgressText = "";
-            _cts = null;
-        }
-
-        await RefreshListsAsync();
-        await SearchAsync();
-    }
-
-    private void ShowProgress(IndexProgress p)
-    {
-        if (!IsBusy) return;
-        Progress = p.FilesTotal > 0 ? 100.0 * p.FilesDone / p.FilesTotal : 0;
-        ProgressText = $"{p.FilesDone:N0} von {p.FilesTotal:N0} Dateien  ·  {p.Read:N0} gelesen  ·  {p.Unchanged:N0} unverändert";
-        Status = p.CurrentFile is { } f ? $"Lese {f}" : "Prüfe…";
-    }
 
     private async Task DownloadGeoAsync()
     {
@@ -798,6 +576,7 @@ public sealed partial class RecognitionViewModel : ObservableObject
         bool isVideo = hit != null && VideoExtensions.Contains(Path.GetExtension(hit.FullPath));
         VideoPath = isVideo ? hit!.FullPath : null; // the embedded player starts or stops on this
         IsVideo = isVideo;
+        if (hit?.Details == null && hit != null) _ = LoadDetailsAsync(hit);
         if (hit == null || isVideo) return;
 
         try
@@ -808,6 +587,19 @@ public sealed partial class RecognitionViewModel : ObservableObject
         catch (Exception)
         {
             if (version == _previewVersion) PreviewNote = "Keine Vorschau möglich. Doppelklick zum Öffnen.";
+        }
+    }
+
+    /// <summary>For a picture analysed before details were stored: read them from the file (the next analysis stores them).</summary>
+    private static async Task LoadDetailsAsync(PhotoHitViewModel hit)
+    {
+        try
+        {
+            hit.Details = await Task.Run(() => Logic.Recognition.PictureDetails.Read(hit.FullPath));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // gone or locked: the preview shows its own note
         }
     }
 

@@ -97,7 +97,7 @@ public sealed class DuplicateGroupViewModel : ObservableObject
         Crc = group.Crc;
         Size = group.Size;
         Files = group.Files.Select(f => new DuplicateFileViewModel(this, thumbnails, root, f)).ToList();
-        DeleteMarkedCommand = new RelayCommand(() => _owner.DeleteMarked([this]), () => MarkedCount > 0);
+        DeleteMarkedCommand = new RelayCommand(() => _ = _owner.DeleteMarkedAsync([this]), () => MarkedCount > 0 && !_owner.IsBusy);
     }
 
     public string Crc { get; }
@@ -122,10 +122,33 @@ public sealed class DuplicateGroupViewModel : ObservableObject
             if (f != keep && f.Exists) f.MarkedForDelete = true;
     }
 
+    /// <summary>Marks every existing file but one for deleting. Files the user already marked stay marked;
+    /// the kept one is chosen among the unmarked ones: no copy suffix, then the shortest path.</summary>
+    internal void MarkAllButOne()
+    {
+        var keep = Files.Where(f => f.Exists && !f.MarkedForDelete)
+            .OrderBy(f => LooksLikeCopy(f.FileName))
+            .ThenBy(f => f.RelativePath.Length)
+            .ThenBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+        if (keep == null) return;
+        foreach (var f in Files)
+            if (f != keep && f.Exists) f.MarkedForDelete = true;
+    }
+
+    private static bool LooksLikeCopy(string fileName)
+    {
+        var name = Path.GetFileNameWithoutExtension(fileName);
+        return name.Contains("kopie", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("copy", StringComparison.OrdinalIgnoreCase)
+            || System.Text.RegularExpressions.Regex.IsMatch(name, @"\(\d+\)$");
+    }
+
     internal void MarksChanged()
     {
         OnPropertyChanged(nameof(MarkedCount));
         OnPropertyChanged(nameof(DeleteLabel));
+        if (_owner.BatchingMarks) return; // the owner refreshes once at the end
         CommandManager.InvalidateRequerySuggested();
         _owner.MarksChanged();
     }
@@ -150,10 +173,12 @@ public sealed class DuplicatesViewModel : ObservableObject
     {
         _main = main;
         _dispatcher = dispatcher;
-        ScanCommand = new RelayCommand(() => _running = ScanAsync(), () => !IsScanning);
-        CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsScanning);
+        ScanCommand = new RelayCommand(() => _running = ScanAsync(recheckAll: false), () => !IsBusy);
+        RecheckAllCommand = new RelayCommand(() => _running = ScanAsync(recheckAll: true), () => !IsBusy);
+        CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsBusy);
         OpenIndexCommand = new RelayCommand(OpenIndex);
-        DeleteAllMarkedCommand = new RelayCommand(() => DeleteMarked(_all), () => MarkedCount > 0 && !IsScanning);
+        DeleteAllMarkedCommand = new RelayCommand(() => _ = DeleteMarkedAsync(_all), () => MarkedCount > 0 && !IsBusy);
+        DeleteAllButOneCommand = new RelayCommand(() => _ = DeleteAllButOneAsync(), () => !IsBusy && _all.Any(g => g.ExistingCount > 1));
         _thumbnails = new ThumbnailLoader(dispatcher);
     }
 
@@ -165,6 +190,29 @@ public sealed class DuplicatesViewModel : ObservableObject
     public ICommand CancelCommand { get; }
     public ICommand OpenIndexCommand { get; }
     public ICommand DeleteAllMarkedCommand { get; }
+    public ICommand DeleteAllButOneCommand { get; }
+
+    /// <summary>Marks all but one existing file of every group, then deletes after asking.
+    /// If the user cancels, the marks stay so they can be checked and changed.</summary>
+    private Task DeleteAllButOneAsync()
+    {
+        BatchingMarks = true;
+        try
+        {
+            foreach (var g in _all.Where(g => g.ExistingCount > 1))
+                g.MarkAllButOne();
+        }
+        finally
+        {
+            BatchingMarks = false;
+            MarksChanged();
+            CommandManager.InvalidateRequerySuggested();
+        }
+        return DeleteMarkedAsync(_all);
+    }
+
+    /// <summary>While true, groups do not tell the owner about each single mark (that made marking thousands slow).</summary>
+    internal bool BatchingMarks { get; private set; }
 
     public int MarkedCount => _all.Sum(g => g.MarkedCount);
     public string DeleteAllLabel => MarkedCount > 0 ? $"Alle markierten löschen ({MarkedCount})" : "Alle markierten löschen";
@@ -176,9 +224,11 @@ public sealed class DuplicatesViewModel : ObservableObject
     }
 
     /// <summary>Moves the marked files of <paramref name="groups"/> to the recycle bin, after asking.
-    /// Each group keeps at least one file: marking refuses the last one, and this checks again.</summary>
-    internal void DeleteMarked(IEnumerable<DuplicateGroupViewModel> groups)
+    /// Each group keeps at least one file: marking refuses the last one, and this checks again.
+    /// The files are moved on a background thread; the window stays usable and shows the progress.</summary>
+    internal async Task DeleteMarkedAsync(IEnumerable<DuplicateGroupViewModel> groups)
     {
+        if (IsBusy) return;
         var plan = groups
             .Select(g => (Group: g, Files: g.Files.Where(f => f.MarkedForDelete && f.Exists).ToList()))
             .Where(x => x.Files.Count > 0)
@@ -201,49 +251,132 @@ public sealed class DuplicatesViewModel : ObservableObject
                 "Duplikate löschen", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
             return;
 
+        using var cts = new CancellationTokenSource();
+        _cts = cts;
+        IsDeleting = true;
+        Progress = 0;
+        Status = "Verschiebe Dateien in den Papierkorb…";
+        var paths = plan.SelectMany(x => x.Files).Select(f => (f.FullPath, f.RelativePath)).ToList();
         int deleted = 0, failed = 0;
-        foreach (var (g, files) in plan)
+        try
         {
-            foreach (var f in files)
+            (deleted, failed) = await RunOnStaThread(() => DeleteFiles(paths, cts.Token));
+        }
+        catch (Exception ex)
+        {
+            _main.Log($"Duplikate: Fehler beim Löschen: {ex.Message}");
+        }
+        finally
+        {
+            // refresh the groups once, on the UI thread
+            BatchingMarks = true;
+            try
             {
-                try
+                foreach (var (g, files) in plan)
                 {
-                    RecycleBin.Delete(f.FullPath);
-                    deleted++;
-                    _main.Log($"Duplikate: in den Papierkorb: {f.RelativePath}");
+                    foreach (var f in files) f.Exists = File.Exists(f.FullPath);
+                    g.FilesChanged();
                 }
-                catch (Exception ex)
-                {
-                    failed++;
-                    _main.Log($"Duplikate: {f.RelativePath} konnte nicht gelöscht werden: {ex.Message}");
-                }
-                f.Exists = File.Exists(f.FullPath);
             }
-            g.FilesChanged();
+            finally { BatchingMarks = false; }
+            MarksChanged();
+            UpdateSummary();
+            ApplyFilter(); // groups with a single file left disappear
+            IsDeleting = false;
+            ProgressText = "";
+            _cts = null;
         }
 
-        UpdateSummary();
-        Status = $"{deleted} Datei(en) in den Papierkorb verschoben" + (failed > 0 ? $", {failed} nicht gelöscht (siehe Log)." : ".");
+        int skipped = count - deleted - failed;
+        Status = $"{deleted} Datei(en) in den Papierkorb verschoben"
+            + (failed > 0 ? $", {failed} nicht gelöscht (siehe Log)" : "")
+            + (skipped > 0 ? $", {skipped} wegen Abbruch nicht bearbeitet" : "") + ".";
         _main.Log($"Duplikate: {Status}");
     }
 
+    /// <summary>Runs on the background thread: moves each file to the recycle bin and reports the progress.</summary>
+    private (int Deleted, int Failed) DeleteFiles(IReadOnlyList<(string FullPath, string RelativePath)> files, CancellationToken ct)
+    {
+        int deleted = 0, failed = 0;
+        long lastReport = 0;
+        for (int i = 0; i < files.Count; i++)
+        {
+            if (ct.IsCancellationRequested) break;
+            var (full, relative) = files[i];
+            try
+            {
+                RecycleBin.Delete(full);
+                deleted++;
+                _main.Log($"Duplikate: in den Papierkorb: {relative}");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                _main.Log($"Duplikate: {relative} konnte nicht gelöscht werden: {ex.Message}");
+            }
+
+            long now = Environment.TickCount64;
+            if (now - lastReport >= 100 || i == files.Count - 1)
+            {
+                lastReport = now;
+                int done = i + 1, total = files.Count;
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (!IsDeleting) return;
+                    Progress = 100.0 * done / total;
+                    ProgressText = $"{done:N0} von {total:N0} Dateien";
+                    Status = $"In den Papierkorb: {relative}";
+                });
+            }
+        }
+        return (deleted, failed);
+    }
+
+    /// <summary>The shell's file operations expect a single-threaded apartment, which pool threads are not.</summary>
+    private static Task<T> RunOnStaThread<T>(Func<T> work)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { tcs.SetResult(work()); }
+            catch (Exception ex) { tcs.SetException(ex); }
+        }) { IsBackground = true, Name = "Duplikate löschen" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return tcs.Task;
+    }
+
     public string Root => _main.DestinationRoot;
-    public string IndexPath => Path.Combine(Root, CrcIndex.FileName);
+    /// <summary>Folder the scan looks in (shown in the tab).</summary>
+    public string ScanFolder => ImageCommander.Logic.Infrastructure.ArchiveLayout.PhotosRoot(Root);
+    public string IndexPath => Path.Combine(Root, ImageCommander.Logic.Recognition.PhotoIndex.FileName);
 
     private bool _isScanning;
     public bool IsScanning
     {
         get => _isScanning;
-        private set { if (Set(ref _isScanning, value)) CommandManager.InvalidateRequerySuggested(); }
+        private set
+        {
+            if (!Set(ref _isScanning, value)) return;
+            OnPropertyChanged(nameof(IsBusy));
+            CommandManager.InvalidateRequerySuggested();
+        }
     }
 
-    private bool _onlyOpen;
-    /// <summary>Only groups where more than one file still exists, i.e. where something can be cleaned up.</summary>
-    public bool OnlyOpen
+    private bool _isDeleting;
+    public bool IsDeleting
     {
-        get => _onlyOpen;
-        set { if (Set(ref _onlyOpen, value)) ApplyFilter(); }
+        get => _isDeleting;
+        private set
+        {
+            if (!Set(ref _isDeleting, value)) return;
+            OnPropertyChanged(nameof(IsBusy));
+            CommandManager.InvalidateRequerySuggested();
+        }
     }
+
+    /// <summary>Scanning or deleting: the progress shows and the other actions wait.</summary>
+    public bool IsBusy => IsScanning || IsDeleting;
 
     private double _progress;
     public double Progress { get => _progress; private set => Set(ref _progress, value); }
@@ -261,8 +394,9 @@ public sealed class DuplicatesViewModel : ObservableObject
     public async Task LoadAsync()
     {
         OnPropertyChanged(nameof(Root));
+        OnPropertyChanged(nameof(ScanFolder));
         OnPropertyChanged(nameof(IndexPath));
-        if (IsScanning) return; // the scan shows its result when done
+        if (IsBusy) return; // the scan or deletion shows its result when done
         var root = Root;
         try
         {
@@ -272,7 +406,7 @@ public sealed class DuplicatesViewModel : ObservableObject
                 return (index.Groups, index.Count);
             });
             ShowGroups(root, groups);
-            if (count > 0 && !IsScanning)
+            if (count > 0 && !IsBusy)
                 Status = $"{count} CRCs im Cache. \"Duplikate suchen\" prüft neue und geänderte Dateien.";
         }
         catch (Exception ex)
@@ -281,9 +415,12 @@ public sealed class DuplicatesViewModel : ObservableObject
         }
     }
 
-    private async Task ScanAsync()
+    /// <summary>Like the search, but computes every CRC again instead of using the cached ones.</summary>
+    public ICommand RecheckAllCommand { get; }
+
+    private async Task ScanAsync(bool recheckAll)
     {
-        if (IsScanning) return;
+        if (IsBusy) return;
         var root = Root;
         var includeVideos = _main.IncludeVideos;
         using var cts = new CancellationTokenSource();
@@ -291,7 +428,7 @@ public sealed class DuplicatesViewModel : ObservableObject
         IsScanning = true;
         Progress = 0;
         Status = "Suche Dateien…";
-        _main.Log($"Duplikatsuche gestartet in {root}");
+        _main.Log(recheckAll ? $"Duplikatsuche (alle CRCs neu) gestartet in {root}" : $"Duplikatsuche gestartet in {root}");
 
         try
         {
@@ -299,7 +436,8 @@ public sealed class DuplicatesViewModel : ObservableObject
                 CrcIndex.For(root), includeVideos,
                 progress: p => _dispatcher.BeginInvoke(() => ShowProgress(p)),
                 log: m => _main.Log($"Duplikate: {m}"),
-                ct: cts.Token));
+                ct: cts.Token,
+                recheckAll: recheckAll));
 
             ShowGroups(root, result.Groups);
             var counts = $"{result.FilesScanned} Dateien geprüft, {result.Hashed} neu berechnet, {result.FromCache} aus dem Cache"
@@ -343,15 +481,15 @@ public sealed class DuplicatesViewModel : ObservableObject
     {
         var open = _all.Where(g => g.ExistingCount > 1).ToList();
         long wasted = open.Sum(g => (g.ExistingCount - 1) * g.Size);
-        Summary = _all.Count == 0
-            ? "Keine Duplikate bekannt."
-            : $"{_all.Count} Duplikatgruppen  ·  {open.Count} davon mit mehreren vorhandenen Dateien ({open.Sum(g => g.ExistingCount - 1)} überzählig, {PhoneImporter.FormatBytes(wasted)})";
+        Summary = open.Count == 0
+            ? "Keine Duplikate vorhanden."
+            : $"{open.Count} Duplikatgruppen  ·  {open.Sum(g => g.ExistingCount - 1)} überzählige Dateien ({PhoneImporter.FormatBytes(wasted)})";
     }
 
     private void ApplyFilter()
     {
         Groups.Clear();
-        foreach (var g in OnlyOpen ? _all.Where(g => g.ExistingCount > 1) : _all)
+        foreach (var g in _all.Where(g => g.ExistingCount > 1))
             Groups.Add(g);
     }
 

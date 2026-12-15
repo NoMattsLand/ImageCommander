@@ -21,6 +21,8 @@ public static class PhotoIndexer
 {
     private const int BatchSize = 200;
 
+    /// <param name="rereadAll">Read every file again, not only new and changed ones (e.g. after the app learned to
+    /// store more about each picture). Faces, names, albums and ratings are kept.</param>
     public static IndexResult Run(
         PhotoIndex index,
         string root,
@@ -28,7 +30,8 @@ public static class PhotoIndexer
         GeoNamesGeocoder? geocoder,
         Action<IndexProgress>? progress = null,
         Action<string>? log = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool rereadAll = false)
     {
         int read = 0, unchanged = 0, failed = 0, done = 0, placed = 0;
 
@@ -72,7 +75,8 @@ public static class PhotoIndexer
                 try
                 {
                     file.Refresh();
-                    if (stamps.TryGetValue(relative, out var s) && s.Size == file.Length && s.ModifiedTicks == file.LastWriteTimeUtc.Ticks)
+                    if (!rereadAll && stamps.TryGetValue(relative, out var s) && s.Size == file.Length
+                        && s.ModifiedTicks == file.LastWriteTimeUtc.Ticks)
                     {
                         unchanged++;
                         Report(null);
@@ -87,7 +91,7 @@ public static class PhotoIndexer
                         if (place != null) placed++;
                     }
                     batch.Add(new PhotoRecord(relative, file.Length, file.LastWriteTimeUtc, meta.Taken, meta.Source,
-                        meta.Latitude, meta.Longitude, place));
+                        meta.Latitude, meta.Longitude, place, meta.Details));
                     read++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

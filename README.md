@@ -1,8 +1,8 @@
 # ImageCommander
 
-Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Camera\<year>\`):
+Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Camera\Photos\<year>\`):
 
-- **Synch** copies new pictures from Android phones into year folders as soon as a phone is plugged in.
+- **Synch** copies new pictures from Android phones into year folders (`Photos\<year>`) as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
 - **Ausrichtung** finds pictures stored sideways and turns them upright.
 - **Bilder ansehen** makes the archive searchable by place, time and person, shown as a list or as picture tiles, with preview and video playback,
@@ -51,8 +51,8 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
 - 90° and 180° turns of pictures whose size is a multiple of 16 pixels are lossless. All others (sizes like
   4032×2268, mirrored pictures) are decoded and saved again at JPEG quality 95, which is often much larger.
 - The new file is written next to the old one, checked, and only then replaces it. File dates are kept.
-- Turning changes the CRC and size. `_crc-index.json` keeps the old CRC and size with the file
-  (`OriginalCrc`, `OriginalSize`), so the sync still recognises the phone's original and does not copy it again.
+- Turning changes the CRC and size. The table `crc_files` in `_photo-index.db` keeps the old CRC and size with the file
+  (`original_crc`, `original_size`), so the sync still recognises the phone's original and does not copy it again.
 - Faces found in the picture, and their names, move with it to the new content (`_photo-index.db`), so a turned
   picture is not scanned again and keeps its people.
 
@@ -95,7 +95,7 @@ An album is a named list of pictures; the pictures stay where they are in the ar
 - **Ordner automatisch aktualisieren**: every change to an album (adding, removing, renaming) is copied to its folder
   right away, and all album folders are checked once when the app starts. Removing still asks first.
 - Renaming an album renames its folder. Characters Windows does not allow in folder names become `_`.
-- The `Alben` folder is skipped by Fotos analysieren, Duplikate and Ausrichtung, so the copies do not show up twice.
+- Fotos analysieren, Duplikate and Ausrichtung look only in `Photos`: the `Alben` copies do not show up twice, and files directly in the archive folder or in other folders there are ignored.
 - Albums are stored per archive in `_photo-index.db` (by the picture's path); a picture that is gone from the archive
   stays in the album and is reported as missing when the folder is updated.
 
@@ -146,8 +146,7 @@ Duplikate shows only file names and is not affected.
 | `logs\<date>.log` | `%AppData%\ImageCommander\` | daily activity log |
 | `geonames\` | `%AppData%\ImageCommander\` | downloaded GeoNames place data |
 | `models\` | `%AppData%\ImageCommander\` | downloaded face models (YuNet, SFace) |
-| `_crc-index.json` | archive root | CRC per file and duplicate groups |
-| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people; albums |
+| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people; albums; CRC per file (`crc_files`) and duplicate groups (`duplicate_groups`, `duplicate_files`) |
 | `Alben\<album>\` | archive root | copies of the album pictures (only after **Ordner aktualisieren** or with automatic update) |
 
 ## Structure
@@ -169,7 +168,7 @@ src/
     Alignment/
       Orientation.cs               finds pictures stored sideways, turns them upright
     Duplicates/
-      CrcIndex.cs                  _crc-index.json: CRC cache and duplicate groups
+      CrcIndex.cs                  CRC cache and duplicate groups (tables in _photo-index.db)
       DuplicateScanner.cs          scans the archive and finds duplicate groups
     Recognition/
       PhotoMetadataReader.cs       capture time and GPS from EXIF / QuickTime
@@ -191,7 +190,7 @@ src/
       AlbumFolderSync.cs           copies an album into Alben\<name>, finds files that do not belong; recycle bin
     Infrastructure/
       AppSettings.cs               settings, AppData paths, file log
-      ArchiveLayout.cs             archive files without the Alben folder
+      ArchiveLayout.cs             archive folders (Photos\<year>, Alben); scans look only in Photos
   ImageCommander.UI/               WPF app (MVVM without framework)
     MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Bilder ansehen, Personen, Einstellungen
     ViewModels/

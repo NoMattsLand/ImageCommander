@@ -33,10 +33,10 @@ public sealed class PhoneImporterTests : IDisposable
         Assert.Equal(ImportOutcome.Completed, result.Outcome);
         Assert.Equal(5, result.FilesCopied);
         Assert.Equal(
-            [@"2021\IMG-20210101-WA0003.jpg", @"2022\IMG-20220505-WA0002.jpeg", @"2023\IMG-20230101-WA0001.jpg",
-             @"2024\20240816_112330.jpg", @"2025\20251224_174514.jpg"],
+            [@"Photos\2021\IMG-20210101-WA0003.jpg", @"Photos\2022\IMG-20220505-WA0002.jpeg", @"Photos\2023\IMG-20230101-WA0001.jpg",
+             @"Photos\2024\20240816_112330.jpg", @"Photos\2025\20251224_174514.jpg"],
             ArchiveFiles());
-        Assert.Equal(1000, new FileInfo(Path.Combine(_dest, "2024", "20240816_112330.jpg")).Length);
+        Assert.Equal(1000, new FileInfo(Path.Combine(_dest, "Photos", "2024", "20240816_112330.jpg")).Length);
         // the copy is written as a hidden partial file; the finished picture must not stay hidden
         Assert.All(ArchiveFiles(), f => Assert.False(File.GetAttributes(Path.Combine(_dest, f)).HasFlag(FileAttributes.Hidden), f));
     }
@@ -76,7 +76,7 @@ public sealed class PhoneImporterTests : IDisposable
     {
         _phone.Add(@"DCIM\Camera\20250101_100000.jpg", 100);
         Run();
-        File.Delete(Path.Combine(_dest, "2025", "20250101_100000.jpg"));
+        File.Delete(Path.Combine(_dest, "Photos", "2025", "20250101_100000.jpg"));
 
         Assert.Equal(0, Run().FilesCopied);
     }
@@ -84,8 +84,8 @@ public sealed class PhoneImporterTests : IDisposable
     [Fact]
     public void Files_already_in_the_archive_are_recognised_by_name_and_size()
     {
-        Directory.CreateDirectory(Path.Combine(_dest, "2024"));
-        File.WriteAllBytes(Path.Combine(_dest, "2024", "20240816_112330.jpg"), new byte[500]);
+        Directory.CreateDirectory(Path.Combine(_dest, "Photos", "2024"));
+        File.WriteAllBytes(Path.Combine(_dest, "Photos", "2024", "20240816_112330.jpg"), new byte[500]);
         _phone.Add(@"DCIM\Camera\20240816_112330.jpg", 500);
 
         var result = Run();
@@ -98,12 +98,12 @@ public sealed class PhoneImporterTests : IDisposable
     public void Same_name_but_different_picture_gets_a_numbered_name()
     {
         // WhatsApp numbers pictures per day, so both phones have an IMG-20240429-WA0000.jpg.
-        Directory.CreateDirectory(Path.Combine(_dest, "2024"));
-        File.WriteAllBytes(Path.Combine(_dest, "2024", "IMG-20240429-WA0000.jpg"), new byte[111]);
+        Directory.CreateDirectory(Path.Combine(_dest, "Photos", "2024"));
+        File.WriteAllBytes(Path.Combine(_dest, "Photos", "2024", "IMG-20240429-WA0000.jpg"), new byte[111]);
         _phone.Add(@"WhatsApp\Media\WhatsApp Images\IMG-20240429-WA0000.jpg", 222);
 
         Assert.Equal(1, Run().FilesCopied);
-        Assert.Equal(222, new FileInfo(Path.Combine(_dest, "2024", "IMG-20240429-WA0000 (1).jpg")).Length);
+        Assert.Equal(222, new FileInfo(Path.Combine(_dest, "Photos", "2024", "IMG-20240429-WA0000 (1).jpg")).Length);
 
         // Ledger lost (e.g. new PC): still recognised as present, not copied a third time.
         var fresh = new PhoneImporter { RetryDelay = TimeSpan.Zero, ReserveBytes = 0 }.Run(_phone, Options(), new ImportLedger());
@@ -123,14 +123,14 @@ public sealed class PhoneImporterTests : IDisposable
         var result = Run();
 
         Assert.Equal(ImportOutcome.DeviceDisconnected, result.Outcome);
-        Assert.Equal([@"2025\20250101_100000.jpg"], ArchiveFiles()); // no .icpartial left behind
+        Assert.Equal([@"Photos\2025\20250101_100000.jpg"], ArchiveFiles()); // no .icpartial left behind
 
         _phone.Alive = true;
         _phone.OnRead = null;
         var resumed = Run();
         Assert.Equal(ImportOutcome.Completed, resumed.Outcome);
         Assert.Equal(1, resumed.FilesFound);
-        Assert.Equal(300_000, new FileInfo(Path.Combine(_dest, "2025", "20250102_100000.jpg")).Length);
+        Assert.Equal(300_000, new FileInfo(Path.Combine(_dest, "Photos", "2025", "20250102_100000.jpg")).Length);
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public sealed class PhoneImporterTests : IDisposable
         var result = Run();
 
         Assert.Equal(ImportOutcome.Completed, result.Outcome);
-        Assert.Equal([@"2025\20250101_100000.jpg"], ArchiveFiles());
+        Assert.Equal([@"Photos\2025\20250101_100000.jpg"], ArchiveFiles());
     }
 
     [Fact]

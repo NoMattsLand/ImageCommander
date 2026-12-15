@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.IO.Hashing;
-using System.Text.Json;
+using ImageCommander.Logic.Recognition;
+using Microsoft.Data.Sqlite;
 
 namespace ImageCommander.Logic.Duplicates;
 
@@ -22,86 +24,156 @@ public sealed class DuplicateGroup
 {
     public string Crc { get; set; } = "";
     public long Size { get; set; }
-    /// <summary>Paths relative to the archive root, e.g. <c>2025\20250101_120000.jpg</c>.</summary>
+    /// <summary>Paths relative to the archive root, e.g. <c>Photos\2025\20250101_120000.jpg</c>.</summary>
     public List<string> Files { get; set; } = new();
     public DateTime FirstFound { get; set; }
 }
 
 /// <summary>
-/// JSON file <c>_crc-index.json</c> in the archive root: the CRC32 of every picture (so it is computed only once)
-/// and the duplicate groups found so far. One shared instance per archive folder, safe to use from several threads.
+/// The CRC32 of every picture (so it is computed only once) and the duplicate groups found so far, stored in the
+/// tables <c>crc_files</c>, <c>duplicate_groups</c> and <c>duplicate_files</c> of <c>_photo-index.db</c>.
+/// Everything is kept in memory; <see cref="Save"/> writes only what changed since the last save.
+/// One shared instance per archive folder, safe to use from several threads.
 /// </summary>
 public sealed class CrcIndex
 {
-    public const string FileName = "_crc-index.json";
-
     private static readonly Dictionary<string, CrcIndex> Instances = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     private readonly object _gate = new();
-    private readonly Data _data;
+    private readonly object _saveGate = new();
+    private readonly string _connectionString;
+    private readonly Dictionary<string, CrcEntry> _files;
+    private readonly List<DuplicateGroup> _groups;
+    private readonly HashSet<string> _dirtyFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string Crc, long Size)> _dirtyGroups = new();
     private Dictionary<(string Crc, long Size), List<string>>? _byContent;
-    private bool _dirty;
-
-    private sealed class Data
-    {
-        public int Version { get; set; } = 1;
-        public Dictionary<string, CrcEntry> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-        public List<DuplicateGroup> Duplicates { get; set; } = new();
-    }
 
     public string Root { get; }
-    public string FilePath => Path.Combine(Root, FileName);
+    public string DatabasePath => Path.Combine(Root, PhotoIndex.FileName);
 
-    private CrcIndex(string root, Data data)
+    private CrcIndex(string root)
     {
         Root = root;
-        _data = data;
+        _connectionString = new SqliteConnectionStringBuilder { DataSource = DatabasePath, Pooling = false }.ToString();
+        if (File.Exists(DatabasePath))
+        {
+            using var c = Open();
+            (_files, _groups) = Load(c);
+        }
+        else
+        {
+            // new archive: the database is created with the first save
+            _files = new(StringComparer.OrdinalIgnoreCase);
+            _groups = new();
+        }
     }
 
-    /// <summary>The shared index of an archive folder, loaded from disk the first time.</summary>
+    private const string Schema = """
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS crc_files (
+                path          TEXT PRIMARY KEY COLLATE NOCASE,
+                size          INTEGER NOT NULL,
+                modified      INTEGER NOT NULL,
+                crc           TEXT NOT NULL,
+                original_crc  TEXT,
+                original_size INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS duplicate_groups (
+                id          INTEGER PRIMARY KEY,
+                crc         TEXT NOT NULL,
+                size        INTEGER NOT NULL,
+                first_found TEXT NOT NULL,
+                UNIQUE (crc, size)
+            );
+            CREATE TABLE IF NOT EXISTS duplicate_files (
+                group_id INTEGER NOT NULL REFERENCES duplicate_groups(id) ON DELETE CASCADE,
+                path     TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY (group_id, path)
+            );
+            """;
+
+    /// <summary>The shared index of an archive folder, loaded from the database the first time.</summary>
     public static CrcIndex For(string root)
     {
         root = Path.GetFullPath(root).TrimEnd('\\');
         lock (Instances)
         {
             if (!Instances.TryGetValue(root, out var index))
-                Instances[root] = index = Load(root);
+                Instances[root] = index = new CrcIndex(root);
             return index;
         }
     }
 
     /// <summary>Loads without sharing, for tests.</summary>
-    public static CrcIndex LoadUnshared(string root) => Load(Path.GetFullPath(root).TrimEnd('\\'));
+    public static CrcIndex LoadUnshared(string root) => new(Path.GetFullPath(root).TrimEnd('\\'));
 
-    private static CrcIndex Load(string root)
+    /// <summary>Opens the database and creates the tables if they are missing.</summary>
+    private SqliteConnection Open()
     {
-        var path = Path.Combine(root, FileName);
-        Data data = new();
-        try
-        {
-            if (File.Exists(path))
-            {
-                data = JsonSerializer.Deserialize<Data>(File.ReadAllText(path), Json) ?? new();
-                data.Files = new Dictionary<string, CrcEntry>(data.Files, StringComparer.OrdinalIgnoreCase);
-            }
-        }
-        catch (JsonException)
-        {
-            // Keep the broken file for inspection and start over; the CRCs are recomputed.
-            try { File.Move(path, path + $".broken-{DateTime.Now:yyyyMMdd-HHmmss}"); } catch { }
-            data = new();
-        }
-        return new CrcIndex(root, data);
+        var c = new SqliteConnection(_connectionString);
+        c.Open();
+        Execute(c, Schema);
+        Execute(c, "PRAGMA foreign_keys = ON");
+        return c;
     }
 
-    public int Count { get { lock (_gate) return _data.Files.Count; } }
+    private static void Execute(SqliteConnection c, string sql, SqliteTransaction? tx = null)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static (Dictionary<string, CrcEntry>, List<DuplicateGroup>) Load(SqliteConnection c)
+    {
+        var files = new Dictionary<string, CrcEntry>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT path, size, modified, crc, original_crc, original_size FROM crc_files";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                files[r.GetString(0)] = new CrcEntry
+                {
+                    Size = r.GetInt64(1),
+                    ModifiedUtc = new DateTime(r.GetInt64(2), DateTimeKind.Utc),
+                    Crc = r.GetString(3),
+                    OriginalCrc = r.IsDBNull(4) ? null : r.GetString(4),
+                    OriginalSize = r.IsDBNull(5) ? null : r.GetInt64(5),
+                };
+        }
+
+        var groups = new Dictionary<long, DuplicateGroup>();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, crc, size, first_found FROM duplicate_groups ORDER BY id";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                groups[r.GetInt64(0)] = new DuplicateGroup
+                {
+                    Crc = r.GetString(1),
+                    Size = r.GetInt64(2),
+                    FirstFound = DateTime.Parse(r.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                };
+        }
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT group_id, path FROM duplicate_files";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+                if (groups.TryGetValue(r.GetInt64(0), out var g)) g.Files.Add(r.GetString(1));
+        }
+        foreach (var g in groups.Values) g.Files.Sort(StringComparer.OrdinalIgnoreCase);
+        return (files, groups.Values.ToList());
+    }
+
+    public int Count { get { lock (_gate) return _files.Count; } }
 
     public bool TryGet(string relativePath, long size, DateTime modifiedUtc, out string crc)
     {
         lock (_gate)
         {
-            if (_data.Files.TryGetValue(relativePath, out var e) && e.Size == size && e.ModifiedUtc == modifiedUtc)
+            if (_files.TryGetValue(relativePath, out var e) && e.Size == size && e.ModifiedUtc == modifiedUtc)
             {
                 crc = e.Crc;
                 return true;
@@ -115,14 +187,14 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            _data.Files.TryGetValue(relativePath, out var old);
-            _data.Files[relativePath] = new CrcEntry
+            _files.TryGetValue(relativePath, out var old);
+            _files[relativePath] = new CrcEntry
             {
                 Size = size, ModifiedUtc = modifiedUtc, Crc = crc,
                 OriginalCrc = old?.OriginalCrc, OriginalSize = old?.OriginalSize, // survives later edits of the file
             };
             _byContent = null;
-            _dirty = true;
+            _dirtyFiles.Add(relativePath);
         }
     }
 
@@ -132,22 +204,22 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            _data.Files.TryGetValue(relativePath, out var old);
-            _data.Files[relativePath] = new CrcEntry
+            _files.TryGetValue(relativePath, out var old);
+            _files[relativePath] = new CrcEntry
             {
                 Size = size, ModifiedUtc = modifiedUtc, Crc = crc,
                 OriginalCrc = old?.OriginalCrc ?? originalCrc,
                 OriginalSize = old?.OriginalSize ?? originalSize,
             };
             _byContent = null;
-            _dirty = true;
+            _dirtyFiles.Add(relativePath);
         }
     }
 
     /// <summary>Size the file had before the app rewrote it, or null if it was never rewritten.</summary>
     public long? OriginalSizeOf(string relativePath)
     {
-        lock (_gate) return _data.Files.TryGetValue(relativePath, out var e) ? e.OriginalSize : null;
+        lock (_gate) return _files.TryGetValue(relativePath, out var e) ? e.OriginalSize : null;
     }
 
     /// <summary>Drops CRCs of files that no longer exist. Duplicate groups are kept.</summary>
@@ -155,9 +227,13 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            var gone = _data.Files.Keys.Where(k => !existing.Contains(k)).ToList();
-            foreach (var k in gone) _data.Files.Remove(k);
-            if (gone.Count > 0) { _byContent = null; _dirty = true; }
+            var gone = _files.Keys.Where(k => !existing.Contains(k)).ToList();
+            foreach (var k in gone)
+            {
+                _files.Remove(k);
+                _dirtyFiles.Add(k);
+            }
+            if (gone.Count > 0) _byContent = null;
             return gone.Count;
         }
     }
@@ -169,9 +245,9 @@ public sealed class CrcIndex
         List<string>? paths;
         lock (_gate)
         {
-            _byContent ??= _data.Files
+            _byContent ??= _files
                 .Select(kv => (Key: (kv.Value.Crc, kv.Value.Size), Path: kv.Key))
-                .Concat(_data.Files
+                .Concat(_files
                     .Where(kv => kv.Value.OriginalCrc != null && kv.Value.OriginalSize != null)
                     .Select(kv => (Key: (kv.Value.OriginalCrc!, kv.Value.OriginalSize!.Value), Path: kv.Key)))
                 .GroupBy(e => e.Key)
@@ -187,7 +263,7 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            var group = _data.Duplicates.FirstOrDefault(g => g.Size == size &&
+            var group = _groups.FirstOrDefault(g => g.Size == size &&
                 g.Files.Any(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase)));
             return group == null ? null : Copy(group);
         }
@@ -199,12 +275,12 @@ public sealed class CrcIndex
     {
         lock (_gate)
         {
-            var group = _data.Duplicates.FirstOrDefault(g => g.Crc == crc && g.Size == size);
+            var group = _groups.FirstOrDefault(g => g.Crc == crc && g.Size == size);
             if (group == null)
             {
                 group = new DuplicateGroup { Crc = crc, Size = size, FirstFound = DateTime.Now };
-                _data.Duplicates.Add(group);
-                _dirty = true;
+                _groups.Add(group);
+                _dirtyGroups.Add((crc, size));
             }
             bool changed = false;
             foreach (var p in relativePaths)
@@ -215,45 +291,133 @@ public sealed class CrcIndex
                     changed = true;
                 }
             }
-            if (changed) { group.Files.Sort(StringComparer.OrdinalIgnoreCase); _dirty = true; }
+            if (changed)
+            {
+                group.Files.Sort(StringComparer.OrdinalIgnoreCase);
+                _dirtyGroups.Add((crc, size));
+            }
             return changed;
         }
     }
 
     public IReadOnlyList<DuplicateGroup> Groups
     {
-        get { lock (_gate) return _data.Duplicates.Select(Copy).ToList(); }
+        get { lock (_gate) return _groups.Select(Copy).ToList(); }
     }
 
     /// <summary>All (relative path, CRC, size) entries, for grouping.</summary>
     internal List<(string Path, string Crc, long Size)> Snapshot()
     {
-        lock (_gate) return _data.Files.Select(kv => (kv.Key, kv.Value.Crc, kv.Value.Size)).ToList();
+        lock (_gate) return _files.Select(kv => (kv.Key, kv.Value.Crc, kv.Value.Size)).ToList();
     }
 
     public bool Exists(string relativePath) => File.Exists(Path.Combine(Root, relativePath));
 
-    /// <summary>Writes the JSON file if anything changed (write to temp file, then replace).</summary>
+    /// <summary>Writes the entries and groups that changed since the last save, in one transaction.</summary>
     public void Save()
     {
-        string json;
-        lock (_gate)
+        // One writer at a time, so two saves cannot write the same rows in the wrong order.
+        lock (_saveGate)
         {
-            if (!_dirty) return;
-            json = JsonSerializer.Serialize(_data, Json);
-            _dirty = false;
+            List<(string Path, CrcEntry? Entry)> files;
+            List<DuplicateGroup> groups;
+            lock (_gate)
+            {
+                if (_dirtyFiles.Count == 0 && _dirtyGroups.Count == 0) return;
+                files = _dirtyFiles.Select(p => (p, _files.TryGetValue(p, out var e) ? Copy(e) : null)).ToList();
+                groups = _groups.Where(g => _dirtyGroups.Contains((g.Crc, g.Size))).Select(Copy).ToList();
+                _dirtyFiles.Clear();
+                _dirtyGroups.Clear();
+            }
+            try
+            {
+                Write(files, groups);
+            }
+            catch
+            {
+                lock (_gate)
+                {
+                    foreach (var (p, _) in files) _dirtyFiles.Add(p);
+                    foreach (var g in groups) _dirtyGroups.Add((g.Crc, g.Size));
+                }
+                throw;
+            }
         }
-        try
+    }
+
+    private void Write(List<(string Path, CrcEntry? Entry)> files, List<DuplicateGroup> groups)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+
+        using (var upsert = c.CreateCommand())
+        using (var delete = c.CreateCommand())
         {
-            var tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, FilePath, overwrite: true);
+            upsert.Transaction = tx;
+            upsert.CommandText = """
+                INSERT INTO crc_files (path, size, modified, crc, original_crc, original_size)
+                VALUES ($path, $size, $modified, $crc, $ocrc, $osize)
+                ON CONFLICT(path) DO UPDATE SET size = excluded.size, modified = excluded.modified, crc = excluded.crc,
+                    original_crc = excluded.original_crc, original_size = excluded.original_size
+                """;
+            var p = new (string Name, SqliteType Type)[]
+                {
+                    ("$path", SqliteType.Text), ("$size", SqliteType.Integer), ("$modified", SqliteType.Integer),
+                    ("$crc", SqliteType.Text), ("$ocrc", SqliteType.Text), ("$osize", SqliteType.Integer),
+                }
+                .ToDictionary(x => x.Name, x => upsert.Parameters.Add(x.Name, x.Type));
+            delete.Transaction = tx;
+            delete.CommandText = "DELETE FROM crc_files WHERE path = $path";
+            var dp = delete.Parameters.Add("$path", SqliteType.Text);
+
+            foreach (var (path, e) in files)
+            {
+                if (e == null)
+                {
+                    dp.Value = path;
+                    delete.ExecuteNonQuery();
+                    continue;
+                }
+                p["$path"].Value = path;
+                p["$size"].Value = e.Size;
+                p["$modified"].Value = e.ModifiedUtc.Ticks;
+                p["$crc"].Value = e.Crc;
+                p["$ocrc"].Value = (object?)e.OriginalCrc ?? DBNull.Value;
+                p["$osize"].Value = (object?)e.OriginalSize ?? DBNull.Value;
+                upsert.ExecuteNonQuery();
+            }
         }
-        catch
+
+        foreach (var g in groups)
         {
-            lock (_gate) _dirty = true;
-            throw;
+            long id;
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    INSERT INTO duplicate_groups (crc, size, first_found) VALUES ($crc, $size, $first)
+                    ON CONFLICT(crc, size) DO NOTHING;
+                    SELECT id FROM duplicate_groups WHERE crc = $crc AND size = $size;
+                    """;
+                cmd.Parameters.AddWithValue("$crc", g.Crc);
+                cmd.Parameters.AddWithValue("$size", g.Size);
+                cmd.Parameters.AddWithValue("$first", g.FirstFound.ToString("o", CultureInfo.InvariantCulture));
+                id = Convert.ToInt64(cmd.ExecuteScalar());
+            }
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT OR IGNORE INTO duplicate_files (group_id, path) VALUES ($id, $path)";
+                cmd.Parameters.AddWithValue("$id", id);
+                var path = cmd.Parameters.Add("$path", SqliteType.Text);
+                foreach (var f in g.Files)
+                {
+                    path.Value = f;
+                    cmd.ExecuteNonQuery();
+                }
+            }
         }
+        tx.Commit();
     }
 
     public static string Format(uint crc) => crc.ToString("X8");
@@ -274,4 +438,7 @@ public sealed class CrcIndex
 
     private static DuplicateGroup Copy(DuplicateGroup g) =>
         new() { Crc = g.Crc, Size = g.Size, Files = g.Files.ToList(), FirstFound = g.FirstFound };
+
+    private static CrcEntry Copy(CrcEntry e) =>
+        new() { Size = e.Size, ModifiedUtc = e.ModifiedUtc, Crc = e.Crc, OriginalCrc = e.OriginalCrc, OriginalSize = e.OriginalSize };
 }

@@ -86,7 +86,7 @@ public sealed class OrientationTests : IDisposable
     [Fact]
     public void Lossless_only_leaves_a_picture_alone_that_would_need_recompressing()
     {
-        var relative = @"2025\b.jpg";
+        var relative = @"Photos\2025\b.jpg";
         var path = Path.Combine(_root, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var original = MakeJpeg(6, 64, 40); // 40 is not a multiple of 16
@@ -102,22 +102,22 @@ public sealed class OrientationTests : IDisposable
     [Fact]
     public void Scan_lists_only_pictures_that_are_not_upright()
     {
-        Directory.CreateDirectory(Path.Combine(_root, "2025"));
-        File.WriteAllBytes(Path.Combine(_root, "2025", "up.jpg"), MakeJpeg(1));
-        File.WriteAllBytes(Path.Combine(_root, "2025", "side.jpg"), MakeJpeg(6));
-        File.WriteAllBytes(Path.Combine(_root, "2025", "noexif.jpg"), [1, 2, 3]);
+        Directory.CreateDirectory(Path.Combine(_root, "Photos", "2025"));
+        File.WriteAllBytes(Path.Combine(_root, "Photos", "2025", "up.jpg"), MakeJpeg(1));
+        File.WriteAllBytes(Path.Combine(_root, "Photos", "2025", "side.jpg"), MakeJpeg(6));
+        File.WriteAllBytes(Path.Combine(_root, "Photos", "2025", "noexif.jpg"), [1, 2, 3]);
 
         var found = Orientation.Scan(_root);
 
         var one = Assert.Single(found);
-        Assert.Equal(@"2025\side.jpg", one.RelativePath);
+        Assert.Equal(@"Photos\2025\side.jpg", one.RelativePath);
         Assert.Equal(6, one.Orientation);
     }
 
     [Fact]
     public void Fix_keeps_the_old_crc_so_sync_skips_the_phone_original()
     {
-        var relative = @"2025\20250101_120000.jpg";
+        var relative = @"Photos\2025\20250101_120000.jpg";
         var path = Path.Combine(_root, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var original = MakeJpeg(6);
@@ -151,13 +151,13 @@ public sealed class OrientationTests : IDisposable
 
         Assert.Equal(0, import.FilesCopied);
         Assert.Equal(2, import.FilesAlreadyPresent);
-        Assert.Single(Directory.GetFiles(Path.Combine(_root, "2025")));
+        Assert.Single(Directory.GetFiles(Path.Combine(_root, "Photos", "2025")));
     }
 
     [Fact]
     public void A_later_rescan_keeps_the_original_crc()
     {
-        var relative = @"2025\a.jpg";
+        var relative = @"Photos\2025\a.jpg";
         var path = Path.Combine(_root, relative);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var original = MakeJpeg(8);

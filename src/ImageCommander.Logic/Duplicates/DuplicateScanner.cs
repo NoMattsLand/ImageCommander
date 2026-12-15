@@ -21,12 +21,15 @@ public static class DuplicateScanner
 {
     private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(30);
 
+    /// <param name="recheckAll">Compute every CRC again instead of trusting the cached ones (for files changed
+    /// without a new modification time, or a damaged cache).</param>
     public static DuplicateScanResult Scan(
         CrcIndex index,
         bool includeVideos,
         Action<DuplicateScanProgress>? progress = null,
         Action<string>? log = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool recheckAll = false)
     {
         int hashed = 0, fromCache = 0, failed = 0, done = 0;
         long bytes = 0;
@@ -71,7 +74,8 @@ public static class DuplicateScanner
                 {
                     file.Refresh();
                     var modified = file.LastWriteTimeUtc;
-                    if (index.TryGet(relative, file.Length, modified, out _))
+                    bool cached = index.TryGet(relative, file.Length, modified, out var cachedCrc);
+                    if (cached && !recheckAll)
                     {
                         fromCache++;
                     }
@@ -79,6 +83,8 @@ public static class DuplicateScanner
                     {
                         Report(relative, force: true);
                         var crc = CrcIndex.ComputeCrc(file.FullName, ct);
+                        if (cached && crc != cachedCrc)
+                            log?.Invoke($"{relative}: Inhalt geändert ohne neues Änderungsdatum (CRC {cachedCrc} → {crc}).");
                         index.Set(relative, file.Length, modified, crc);
                         hashed++;
                         bytes += file.Length;

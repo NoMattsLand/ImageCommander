@@ -17,6 +17,8 @@ public sealed class ViewerSettings
     public string Mode { get; set; } = "Tiles";
     public double TileSize { get; set; } = 160;
     public bool OldestFirst { get; set; }
+    /// <summary>Best rated pictures first (then by date); wins over <see cref="OldestFirst"/>.</summary>
+    public bool BestFirst { get; set; }
     public bool ShowPreview { get; set; } = true;
     public bool ShowCaptions { get; set; } = true;
 }

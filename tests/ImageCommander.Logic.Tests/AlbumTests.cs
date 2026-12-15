@@ -102,14 +102,16 @@ public sealed class AlbumTests : IDisposable
     }
 
     [Fact]
-    public void Archive_scans_skip_the_album_folders()
+    public void Archive_scans_look_only_in_Photos()
     {
-        Write(@"2024\a.jpg", "aaa");
+        Write(@"Photos\2024\a.jpg", "aaa");
         Write(@"Alben\Urlaub\a.jpg", "aaa");
         Write(@"top.jpg", "t");
+        Write(@"2023\old.jpg", "o");
+        Write(@"posterXXL\p.jpg", "p");
 
         var files = ArchiveLayout.EnumerateFiles(_root).Select(f => Path.GetRelativePath(_root, f.FullName)).Order().ToList();
 
-        Assert.Equal([@"2024\a.jpg", "top.jpg"], files);
+        Assert.Equal([@"Photos\2024\a.jpg"], files);
     }
 }

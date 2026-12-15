@@ -155,10 +155,10 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Each_picture_content_is_scanned_once_even_when_copied_or_renamed()
     {
-        Write(@"2024\a.jpg", "person1 beach");
-        Write(@"2024\b.jpg", "person1 person2 party");
-        Write(@"2024\copy of a.jpg", "person1 beach");
-        Write(@"2024\c.heic", "broken");
+        Write(@"Photos\2024\a.jpg", "person1 beach");
+        Write(@"Photos\2024\b.jpg", "person1 person2 party");
+        Write(@"Photos\2024\copy of a.jpg", "person1 beach");
+        Write(@"Photos\2024\c.heic", "broken");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         var analyzer = new FakeAnalyzer();
@@ -169,11 +169,11 @@ public sealed class FaceTests : IDisposable
         Assert.True(first.Completed);
         Assert.Equal((4, 2, 1, 3, 1), (first.Pictures, first.Scanned, first.AlreadyScanned, first.Faces, first.Unreadable));
         Assert.Equal(3, analyzer.Calls); // the copy was recognised by its CRC
-        Assert.True(crcs.TryGet(@"2024\a.jpg", 13, File.GetLastWriteTimeUtc(Path.Combine(_root, @"2024\a.jpg")), out _));
+        Assert.True(crcs.TryGet(@"Photos\2024\a.jpg", 13, File.GetLastWriteTimeUtc(Path.Combine(_root, @"Photos\2024\a.jpg")), out _));
 
         // renamed and moved: same content, nothing to scan; the unreadable picture is not tried again
-        Directory.CreateDirectory(Path.Combine(_root, "2025"));
-        File.Move(Path.Combine(_root, @"2024\b.jpg"), Path.Combine(_root, @"2025\party.jpg"));
+        Directory.CreateDirectory(Path.Combine(_root, "Photos", "2025"));
+        File.Move(Path.Combine(_root, @"Photos\2024\b.jpg"), Path.Combine(_root, @"Photos\2025\party.jpg"));
         PhotoIndexer.Run(index, _root, false, null);
         var second = FaceIndexer.Run(index, _root, analyzer, null);
 
@@ -185,13 +185,13 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Changed_picture_is_scanned_again()
     {
-        Write(@"2024\a.jpg", "person1");
+        Write(@"Photos\2024\a.jpg", "person1");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         var analyzer = new FakeAnalyzer();
         FaceIndexer.Run(index, _root, analyzer, null);
 
-        Write(@"2024\a.jpg", "person1 person2", new DateTime(2024, 6, 1));
+        Write(@"Photos\2024\a.jpg", "person1 person2", new DateTime(2024, 6, 1));
         PhotoIndexer.Run(index, _root, false, null);
         var second = FaceIndexer.Run(index, _root, analyzer, null);
 
@@ -201,8 +201,8 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Named_group_becomes_searchable_and_new_faces_are_suggested()
     {
-        for (int i = 0; i < 6; i++) Write($@"2024\p1_{i}.jpg", $"person1 shot{i}");
-        for (int i = 0; i < 3; i++) Write($@"2024\p2_{i}.jpg", $"person2 shot{i}");
+        for (int i = 0; i < 6; i++) Write($@"Photos\2024\p1_{i}.jpg", $"person1 shot{i}");
+        for (int i = 0; i < 3; i++) Write($@"Photos\2024\p2_{i}.jpg", $"person2 shot{i}");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -217,7 +217,7 @@ public sealed class FaceTests : IDisposable
         Assert.Single(index.FaceGroups()); // the named group is gone from the unnamed ones
 
         // a new picture of Julia arrives: suggested, not confirmed
-        Write(@"2025\new.jpg", "person1 later");
+        Write(@"Photos\2025\new.jpg", "person1 later");
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
         var refresh = FaceClusterer.Refresh(index);
@@ -237,10 +237,60 @@ public sealed class FaceTests : IDisposable
     }
 
     [Fact]
+    public void Filter_lists_only_offer_what_matches_the_other_chosen_filters()
+    {
+        for (int i = 0; i < 3; i++) Write($@"Photos\2024\julia_{i}.jpg", $"person1 shot{i}");
+        Write(@"Photos\2023\julia_old.jpg", "person1 old", new DateTime(2023, 7, 1));
+        for (int i = 0; i < 3; i++) Write($@"Photos\2023\tom_{i}.jpg", $"person2 shot{i}", new DateTime(2023, 8, 1));
+        var index = Index();
+        PhotoIndexer.Run(index, _root, false, null);
+        FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+        FaceClusterer.Refresh(index);
+        var groups = index.FaceGroups();
+        long julia = index.NameGroup(groups[0].Cluster, "Julia");
+        long tom = index.NameGroup(groups[1].Cluster, "Tom");
+        index.SetPlaces([
+            (@"Photos\2024\julia_0.jpg", new GeoPlace("Berlin", "Berlin", null, null, "DE", "Deutschland", "Germany", 1)),
+            (@"Photos\2023\tom_0.jpg", new GeoPlace("Rom", "Rom", null, null, "IT", "Italien", "Italy", 1)),
+        ]);
+        long album = index.CreateAlbum("Urlaub");
+        index.AddToAlbum(album, [@"Photos\2024\julia_0.jpg", @"Photos\2023\tom_0.jpg"]);
+
+        // year 2024 first: only Julia, only Berlin; the year list itself and the album list ignore the year
+        var y2024 = index.Facets(new PhotoQuery(From: new DateTime(2024, 1, 1), To: new DateTime(2024, 12, 31)));
+        Assert.Equal([(2024, 3), (2023, 4)], y2024.Years.Select(y => (y.Year, y.Count)));
+        Assert.Equal([(julia, 3)], y2024.Persons.Select(p => (p.Key, p.Value)));
+        Assert.Equal("Berlin", Assert.Single(y2024.Places).Place);
+        Assert.Equal(2, y2024.Albums[album]);
+
+        // Tom first: only 2023, only Rom; the person list itself still offers everyone
+        var withTom = index.Facets(new PhotoQuery(PersonId: tom));
+        Assert.Equal([(2023, 3)], withTom.Years.Select(y => (y.Year, y.Count)));
+        Assert.Equal("Rom", Assert.Single(withTom.Places).Place);
+        Assert.Equal((4, 3), (withTom.Persons[julia], withTom.Persons[tom]));
+        Assert.Equal(1, withTom.Albums[album]);
+
+        // a place chosen exactly, then a person
+        var berlin = new PhotoQuery(Place: "Berlin", Country: "Deutschland");
+        Assert.Equal(1, index.Search(berlin).Total);
+        Assert.Equal([(julia, 1)], index.Facets(berlin).Persons.Select(p => (p.Key, p.Value)));
+        Assert.Equal(0, index.Search(berlin with { PersonId = tom }).Total);
+
+        // "Mit Personen": every picture with a face, combined with the year
+        Write(@"Photos\2024\landscape.jpg", "no face here");
+        PhotoIndexer.Run(index, _root, false, null);
+        FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
+        Assert.Equal(7, index.Search(new PhotoQuery(WithPeople: true)).Total);
+        Assert.Equal(8, index.Search(new PhotoQuery()).Total);
+        Assert.Equal(3, index.Facets(new PhotoQuery(From: new DateTime(2024, 1, 1))).WithPeople);
+        Assert.Equal([(2024, 3), (2023, 4)], index.Facets(new PhotoQuery(WithPeople: true)).Years.Select(y => (y.Year, y.Count)));
+    }
+
+    [Fact]
     public void Giving_two_people_the_same_name_merges_them()
     {
-        Write(@"2024\a.jpg", "person1");
-        Write(@"2024\b.jpg", "person2");
+        Write(@"Photos\2024\a.jpg", "person1");
+        Write(@"Photos\2024\b.jpg", "person2");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -258,8 +308,8 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Ignored_group_and_deleted_person_leave_the_lists()
     {
-        for (int i = 0; i < 3; i++) Write($@"2024\s{i}.jpg", $"person5 shot{i}");
-        Write(@"2024\me.jpg", "person1");
+        for (int i = 0; i < 3; i++) Write($@"Photos\2024\s{i}.jpg", $"person5 shot{i}");
+        Write(@"Photos\2024\me.jpg", "person1");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -278,8 +328,8 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Faces_taken_out_of_a_named_group_go_to_unknown()
     {
-        for (int i = 0; i < 3; i++) Write($@"2024\p1_{i}.jpg", $"person1 shot{i}");
-        Write(@"2024\alone.jpg", "person2 alone");
+        for (int i = 0; i < 3; i++) Write($@"Photos\2024\p1_{i}.jpg", $"person1 shot{i}");
+        Write(@"Photos\2024\alone.jpg", "person2 alone");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -316,10 +366,10 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Hidden_person_hides_every_picture_showing_them()
     {
-        Write(@"2023\alone.jpg", "person1 alone");
-        Write(@"2024\together.jpg", "person1 person2 party");
-        Write(@"2024\other.jpg", "person2 beach");
-        Write(@"2024\stranger.jpg", "person3 street");
+        Write(@"Photos\2023\alone.jpg", "person1 alone");
+        Write(@"Photos\2024\together.jpg", "person1 person2 party");
+        Write(@"Photos\2024\other.jpg", "person2 beach");
+        Write(@"Photos\2024\stranger.jpg", "person3 street");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -338,7 +388,7 @@ public sealed class FaceTests : IDisposable
         Assert.Equal(2, index.Years().Single().Count);
         Assert.Equal(("Tom", 1), index.Persons().Select(p => (p.Name, p.Photos)).Single());
         Assert.Single(index.FacesOfPerson(tom));
-        Assert.Equal([@"2023\alone.jpg", @"2024\together.jpg"], index.HiddenPaths().Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal([@"Photos\2023\alone.jpg", @"Photos\2024\together.jpg"], index.HiddenPaths().Order(StringComparer.OrdinalIgnoreCase));
         Assert.Equal([("Ex", true), ("Tom", false)], index.Persons(includeHidden: true).Select(p => (p.Name, p.Hidden)));
 
         // merging a shown person into a hidden one keeps them hidden
@@ -376,14 +426,14 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Turned_picture_keeps_its_named_faces_without_a_new_scan()
     {
-        Write(@"2024\side.jpg", "person1 sideways");
+        Write(@"Photos\2024\side.jpg", "person1 sideways");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         var analyzer = new FakeAnalyzer();
         FaceIndexer.Run(index, _root, analyzer, null);
         long julia = index.NameFaces([index.FaceVectors().Single().Id], "Julia");
 
-        Rewrite(index, @"2024\side.jpg", "person1 upright!!");
+        Rewrite(index, @"Photos\2024\side.jpg", "person1 upright!!");
         var photos = PhotoIndexer.Run(index, _root, false, null);
         var faces = FaceIndexer.Run(index, _root, analyzer, null);
 
@@ -397,8 +447,8 @@ public sealed class FaceTests : IDisposable
     [Fact]
     public void Turned_picture_with_a_copy_keeps_the_faces_for_both()
     {
-        Write(@"2024\side.jpg", "person1 sideways");
-        Write(@"2024\side copy.jpg", "person1 sideways");
+        Write(@"Photos\2024\side.jpg", "person1 sideways");
+        Write(@"Photos\2024\side copy.jpg", "person1 sideways");
         var index = Index();
         PhotoIndexer.Run(index, _root, false, null);
         FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
@@ -408,7 +458,7 @@ public sealed class FaceTests : IDisposable
         index.RemoveFromPerson([face]); // "not Tom" must survive the copy too
         long julia = index.NameFaces([face], "Julia");
 
-        Rewrite(index, @"2024\side.jpg", "person1 upright!!");
+        Rewrite(index, @"Photos\2024\side.jpg", "person1 upright!!");
         PhotoIndexer.Run(index, _root, false, null);
         var faces = FaceIndexer.Run(index, _root, new FakeAnalyzer(), null);
 

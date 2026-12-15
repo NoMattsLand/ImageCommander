@@ -184,7 +184,9 @@ public sealed partial class PhotoIndex
     /// its index entry gets the new content key, size and file time, so it is not read or scanned again.
     /// If another file still has the old content (a copy), the faces are copied instead of moved.
     /// </summary>
-    public void ContentRewritten(string relativePath, string oldCrc, long oldSize, string newCrc, long newSize, DateTime modifiedUtc)
+    /// <param name="details">The file's details read again after the rewrite (resolution, orientation, EXIF), or null to keep them.</param>
+    public void ContentRewritten(string relativePath, string oldCrc, long oldSize, string newCrc, long newSize, DateTime modifiedUtc,
+        PictureDetails? details = null)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -250,8 +252,30 @@ public sealed partial class PhotoIndex
             scan.ExecuteNonQuery();
         }
 
+        // the rating is of the upright view, which did not change; the old content keeps its rating for copies
+        using (var rating = Command("""
+            INSERT OR REPLACE INTO quality_scans (crc, size, aesthetic, sharpness, model)
+                SELECT $new, $newSize, aesthetic, sharpness, model FROM quality_scans WHERE crc = $old AND size = $oldSize
+            """))
+            rating.ExecuteNonQuery();
+
         using (var photo = Command("UPDATE photos SET crc = $new, size = $newSize, modified = $modified WHERE path = $path"))
             photo.ExecuteNonQuery();
+
+        if (details != null)
+        {
+            // turning a picture changes its stored pixel size and orientation tag (and may change its upright size)
+            using var update = Command("""
+                UPDATE photos SET width = $width, height = $height, orientation = $orientation, exif = $exif, details = $version
+                WHERE path = $path
+                """);
+            update.Parameters.AddWithValue("$width", (object?)details.Width ?? DBNull.Value);
+            update.Parameters.AddWithValue("$height", (object?)details.Height ?? DBNull.Value);
+            update.Parameters.AddWithValue("$orientation", details.Orientation);
+            update.Parameters.AddWithValue("$exif", (object?)details.Exif ?? DBNull.Value);
+            update.Parameters.AddWithValue("$version", 1);
+            update.ExecuteNonQuery();
+        }
         tx.Commit();
     }
 

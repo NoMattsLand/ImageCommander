@@ -262,6 +262,7 @@ public partial class MainWindow : Window
 
     private void FacesList_PreviewMouseMove(object sender, MouseEventArgs e)
     {
+        if (PaintRejected(e)) return;
         if (_pressedFace is not { } face || e.LeftButton != MouseButtonState.Pressed) return;
         var d = e.GetPosition(FacesList) - _pressPoint;
         if (Math.Abs(d.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(d.Y) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -286,6 +287,37 @@ public partial class MainWindow : Window
         people.PreviewFace = face;
         _pressedFace = null;
         _clickDeferred = false;
+    }
+
+    // Right button on a face toggles its red X (not this person, or someone else in a group); held down and moved,
+    // every face it passes gets the same state as the first one, like painting.
+    private bool? _paintRejected;
+
+    private FaceViewModel? FaceAt(Point point) =>
+        Ancestor<ListBoxItem>(FacesList.InputHitTest(point) as DependencyObject)?.DataContext as FaceViewModel;
+
+    private void FacesList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FaceAt(e.GetPosition(FacesList)) is not { } face || !PeopleViewModel.CanReject(face)) return;
+        _paintRejected = !face.IsRejected;
+        _vm.People.SetRejected(face, _paintRejected.Value);
+        e.Handled = true;
+    }
+
+    /// <returns>True while painting with the right button (the move is then not a drag of faces).</returns>
+    private bool PaintRejected(MouseEventArgs e)
+    {
+        if (_paintRejected is not { } rejected) return false;
+        if (e.RightButton != MouseButtonState.Pressed) { _paintRejected = null; return false; } // released outside the list
+        if (FaceAt(e.GetPosition(FacesList)) is { } face) _vm.People.SetRejected(face, rejected);
+        return true;
+    }
+
+    private void FacesList_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_paintRejected == null) return;
+        _paintRejected = null;
+        e.Handled = true; // no context menu after painting
     }
 
     private ListBoxItem? _dropTarget;

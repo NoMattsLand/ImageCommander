@@ -43,10 +43,10 @@ public sealed class FolderImporterTests : IDisposable
 
         Assert.Equal(ImportOutcome.Completed, result.Outcome);
         Assert.Equal(2, result.FilesCopied);
-        Assert.Equal([@"2020\strand.jpg", @"2021\IMG_20210304_101010.jpg"], ArchiveFiles());
-        Assert.Equal([@"2021\IMG_20210304_101010.jpg", @"2020\strand.jpg"], result.ArchivePaths);
+        Assert.Equal([@"Photos\2020\strand.jpg", @"Photos\2021\IMG_20210304_101010.jpg"], ArchiveFiles());
+        Assert.Equal([@"Photos\2021\IMG_20210304_101010.jpg", @"Photos\2020\strand.jpg"], result.ArchivePaths);
         Assert.True(File.Exists(Path.Combine(Source, "notiz.txt"))); // the source is left alone
-        Assert.Equal(new DateTime(2020, 8, 2), File.GetLastWriteTime(Path.Combine(Dest, "2020", "strand.jpg")));
+        Assert.Equal(new DateTime(2020, 8, 2), File.GetLastWriteTime(Path.Combine(Dest, "Photos", "2020", "strand.jpg")));
     }
 
     [Fact]
@@ -59,17 +59,17 @@ public sealed class FolderImporterTests : IDisposable
 
         Assert.Equal(0, again.FilesCopied);
         Assert.Equal(1, again.FilesAlreadyPresent);
-        Assert.Equal([@"2019\a.jpg"], again.ArchivePaths);
-        Assert.Equal([@"2019\a.jpg"], ArchiveFiles());
+        Assert.Equal([@"Photos\2019\a.jpg"], again.ArchivePaths);
+        Assert.Equal([@"Photos\2019\a.jpg"], ArchiveFiles());
     }
 
     [Fact]
     public void Same_content_under_another_name_is_not_copied()
     {
         var index = CrcIndex.LoadUnshared(Dest);
-        Write(Dest, @"2018\original.jpg", "same");
-        var existing = new FileInfo(Path.Combine(Dest, "2018", "original.jpg"));
-        index.Set(@"2018\original.jpg", existing.Length, existing.LastWriteTimeUtc, CrcIndex.ComputeCrc(existing.FullName));
+        Write(Dest, @"Photos\2018\original.jpg", "same");
+        var existing = new FileInfo(Path.Combine(Dest, "Photos", "2018", "original.jpg"));
+        index.Set(@"Photos\2018\original.jpg", existing.Length, existing.LastWriteTimeUtc, CrcIndex.ComputeCrc(existing.FullName));
         Write(Source, "kopie.jpg", "same");
         Write(Source, @"x\kopie2.jpg", "same");
 
@@ -77,19 +77,19 @@ public sealed class FolderImporterTests : IDisposable
 
         Assert.Equal(0, result.FilesCopied);
         Assert.Equal(2, result.FilesAlreadyPresent);
-        Assert.Equal([@"2018\original.jpg"], result.ArchivePaths);
+        Assert.Equal([@"Photos\2018\original.jpg"], result.ArchivePaths);
     }
 
     [Fact]
     public void Different_picture_with_a_taken_name_gets_a_new_name()
     {
-        Write(Dest, @"2019\a.jpg", "old");
+        Write(Dest, @"Photos\2019\a.jpg", "old");
         Write(Source, "a.jpg", "newer");
 
         var result = Run(CrcIndex.LoadUnshared(Dest));
 
         Assert.Equal(1, result.FilesCopied);
-        Assert.Equal([@"2019\a (1).jpg"], result.ArchivePaths);
+        Assert.Equal([@"Photos\2019\a (1).jpg"], result.ArchivePaths);
     }
 
     [Fact]
@@ -110,11 +110,11 @@ public sealed class FolderImporterTests : IDisposable
     public void An_archive_inside_the_chosen_folder_is_skipped()
     {
         Write(_base, "oben.jpg", "a");
-        Write(Dest, @"2019\drin.jpg", "b");
+        Write(Dest, @"Photos\2019\drin.jpg", "b");
 
         var result = Run(source: _base);
 
         Assert.Equal(1, result.FilesFound);
-        Assert.Equal([@"2019\drin.jpg", @"2019\oben.jpg"], ArchiveFiles());
+        Assert.Equal([@"Photos\2019\drin.jpg", @"Photos\2019\oben.jpg"], ArchiveFiles());
     }
 }

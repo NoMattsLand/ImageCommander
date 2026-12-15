@@ -1,5 +1,6 @@
 using ImageCommander.Logic.Devices;
 using ImageCommander.Logic.Duplicates;
+using ImageCommander.Logic.Infrastructure;
 
 namespace ImageCommander.Logic.Import;
 
@@ -27,7 +28,7 @@ public sealed record FolderImportResult(
     string? Error = null);
 
 /// <summary>
-/// Copies the pictures of a folder on the PC (with its subfolders) into <c>DestinationRoot\&lt;year&gt;\</c>, like the
+/// Copies the pictures of a folder on the PC (with its subfolders) into <c>DestinationRoot\Photos\&lt;year&gt;\</c>, like the
 /// phone sync: the year comes from the file name or the file date, pictures already in the archive are not copied
 /// again, and each copy goes through a hidden temporary file. Nothing is changed in the source folder.
 /// </summary>
@@ -146,7 +147,7 @@ public sealed class FolderImporter
     {
         var root = options.DestinationRoot;
         var year = YearResolver.Resolve(file.Name, file.LastWriteTime);
-        var yearDir = Path.Combine(root, year.ToString());
+        var yearDir = ArchiveLayout.YearFolder(root, year);
         var asPhoneFile = new PhoneFile(file.FullName, file.Name, file.Length, file.LastWriteTime);
 
         string crc;

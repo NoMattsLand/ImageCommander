@@ -167,7 +167,17 @@ public sealed class AlignmentViewModel : ObservableObject
     public string FixReencodeLabel => $"Neu komprimiert korrigieren ({ReencodeOpen:N0})";
     public ICommand CancelCommand { get; }
 
+    private bool _maximizeParallel;
+    /// <summary>Turn pictures with no limit on how many run at once (Windows' thread pool decides);
+    /// otherwise at most 4. Read when a run starts.</summary>
+    public bool MaximizeParallel { get => _maximizeParallel; set => Set(ref _maximizeParallel, value); }
+
+    /// <summary>How many pictures the search and the fix handle at once; -1 lets .NET decide.</summary>
+    private int ParallelLimit => MaximizeParallel ? -1 : Math.Clamp(Environment.ProcessorCount, 1, 4);
+
     public string Root => _main.DestinationRoot;
+    /// <summary>Folder the scan looks in (shown in the tab).</summary>
+    public string ScanFolder => ImageCommander.Logic.Infrastructure.ArchiveLayout.PhotosRoot(Root);
 
     private bool _isBusy;
     public bool IsBusy
@@ -192,6 +202,7 @@ public sealed class AlignmentViewModel : ObservableObject
     public void Reset()
     {
         OnPropertyChanged(nameof(Root));
+        OnPropertyChanged(nameof(ScanFolder));
         if (IsBusy) return;
         Pictures.Clear();
         Summary = "";
@@ -218,7 +229,7 @@ public sealed class AlignmentViewModel : ObservableObject
                     ProgressText = $"{p.FilesDone:N0} von {p.FilesTotal:N0} JPEGs  ·  {p.Found:N0} nicht aufrecht";
                 }),
                 m => _main.Log($"Ausrichtung: {m}"),
-                cts.Token));
+                cts.Token, ParallelLimit));
 
             var hidden = await Task.Run(() => HiddenPaths(root));
             foreach (var p in found.OrderBy(p => p.RelativePath, StringComparer.OrdinalIgnoreCase))
@@ -252,43 +263,71 @@ public sealed class AlignmentViewModel : ObservableObject
         int done = 0, ok = 0, failed = 0, reencoded = 0, skipped = 0;
         try
         {
-            var index = await Task.Run(() => CrcIndex.For(root));
-            foreach (var item in items)
+            var (index, photos) = await Task.Run(() =>
             {
-                if (cts.IsCancellationRequested) break;
-                ProgressText = $"{done + 1:N0} von {items.Count:N0}: {item.RelativePath}";
-                try
+                var db = Path.Combine(root, PhotoIndex.FileName);
+                return (CrcIndex.For(root), File.Exists(db) ? new PhotoIndex(db) : null);
+            });
+            var facesGate = new object();
+            ProgressText = $"0 von {items.Count:N0}";
+
+            // Several pictures are turned at once; each decodes the whole picture, so the count is kept small
+            // unless the user asked for maximum parallelism (-1: no limit, the thread pool decides).
+            // Results are handed to the UI thread, which alone touches the rows and the counters.
+            var options = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = ParallelLimit,
+                CancellationToken = cts.Token,
+            };
+            try
+            {
+                await Parallel.ForEachAsync(items, options, async (item, ct) =>
                 {
-                    var r = await Task.Run(() => Orientation.Fix(root, item.RelativePath, index, allowReencode));
-                    await Task.Run(() => KeepFaces(root, r));
-                    item.IsFixed = true;
-                    item.Result = r.Lossless ? "Gedreht (verlustfrei)." : "Gedreht (neu komprimiert, Qualität 95).";
-                    ok++;
-                    if (!r.Lossless) reencoded++;
-                    _main.Log($"Ausrichtung: {item.RelativePath} gedreht ({item.Action}), CRC {r.OldCrc} → {r.NewCrc}"
-                        + (r.Lossless ? "" : ", neu komprimiert"));
-                }
-                catch (LosslessNotPossibleException)
-                {
-                    // Left unchanged; it now belongs to the re-compress group.
-                    skipped++;
-                    item.ExpectLossless = false;
-                    item.Result = "Nicht verlustfrei drehbar, unverändert. Mit \"Neu komprimiert korrigieren\" drehen.";
-                }
-                catch (Exception ex)
-                {
-                    failed++;
-                    item.Result = $"Fehler: {ex.Message}";
-                    _main.Log($"Ausrichtung: {item.RelativePath} nicht gedreht: {ex.Message}");
-                }
-                done++;
-                Progress = 100.0 * done / items.Count;
+                    OrientationFixResult? r = null;
+                    Exception? error = null;
+                    try
+                    {
+                        r = Orientation.Fix(root, item.RelativePath, index, allowReencode);
+                        if (photos != null) lock (facesGate) KeepFaces(photos, root, r);
+                    }
+                    catch (Exception ex) { error = ex; }
+
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (r != null)
+                        {
+                            item.IsFixed = true;
+                            item.Result = r.Lossless ? "Gedreht (verlustfrei)." : "Gedreht (neu komprimiert, Qualität 95).";
+                            ok++;
+                            if (!r.Lossless) reencoded++;
+                            _main.Log($"Ausrichtung: {item.RelativePath} gedreht ({item.Action}), CRC {r.OldCrc} → {r.NewCrc}"
+                                + (r.Lossless ? "" : ", neu komprimiert"));
+                        }
+                        else if (error is LosslessNotPossibleException)
+                        {
+                            // Left unchanged; it now belongs to the re-compress group.
+                            skipped++;
+                            item.ExpectLossless = false;
+                            item.Result = "Nicht verlustfrei drehbar, unverändert. Mit \"Neu komprimiert korrigieren\" drehen.";
+                        }
+                        else
+                        {
+                            failed++;
+                            item.Result = $"Fehler: {error!.Message}";
+                            _main.Log($"Ausrichtung: {item.RelativePath} nicht gedreht: {error.Message}");
+                        }
+                        done++;
+                        Progress = 100.0 * done / items.Count;
+                        ProgressText = $"{done:N0} von {items.Count:N0}: {item.RelativePath}";
+                    });
+                });
             }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { /* pictures already started are finished */ }
             Status = $"{ok} gedreht" + (reencoded > 0 ? $" ({reencoded} davon neu komprimiert)" : "")
                 + (skipped > 0 ? $", {skipped} nicht verlustfrei drehbar (unverändert)" : "")
                 + (failed > 0 ? $", {failed} fehlgeschlagen" : "")
                 + (cts.IsCancellationRequested ? ", abgebrochen" : "")
-                + ". Die alten CRCs bleiben in _crc-index.json, damit der Synch die Originale nicht erneut kopiert.";
+                + ". Die alten CRCs bleiben in _photo-index.db gespeichert, damit der Synch die Originale nicht erneut kopiert.";
         }
         catch (Exception ex)
         {
@@ -325,16 +364,16 @@ public sealed class AlignmentViewModel : ObservableObject
         catch (Exception ex) { _main.Log($"Ausrichtung: ausgeblendete Bilder nicht lesbar: {ex.Message}"); }
     }
 
-    /// <summary>The turned picture shows the same upright view, so its faces and names move to its new content
-    /// instead of being found again without names.</summary>
-    private void KeepFaces(string root, OrientationFixResult r)
+    /// <summary>The turned picture shows the same upright view, so its faces, names and rating move to its new content
+    /// instead of being found again without names. Its resolution, orientation and EXIF data are read again:
+    /// turning changes the stored pixel size.</summary>
+    private void KeepFaces(PhotoIndex photos, string root, OrientationFixResult r)
     {
-        var db = Path.Combine(root, PhotoIndex.FileName);
-        if (!File.Exists(db)) return;
         try
         {
-            new PhotoIndex(db).ContentRewritten(r.RelativePath, r.OldCrc, r.OldSize, r.NewCrc, r.NewSize,
-                File.GetLastWriteTimeUtc(Path.Combine(root, r.RelativePath)));
+            var path = Path.Combine(root, r.RelativePath);
+            photos.ContentRewritten(r.RelativePath, r.OldCrc, r.OldSize, r.NewCrc, r.NewSize,
+                File.GetLastWriteTimeUtc(path), PictureDetails.Read(path));
         }
         catch (Exception ex)
         {

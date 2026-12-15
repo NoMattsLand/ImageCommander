@@ -103,7 +103,7 @@ public sealed class RecognitionTests : IDisposable
     [Fact]
     public void Reads_exif_date_and_gps()
     {
-        var path = Write(@"2025\20250101_000000.jpg", ExifJpeg.Create(new DateTime(2025, 7, 4, 13, 14, 15), 48.1374, 11.5755));
+        var path = Write(@"Photos\2025\20250101_000000.jpg", ExifJpeg.Create(new DateTime(2025, 7, 4, 13, 14, 15), 48.1374, 11.5755));
 
         var meta = PhotoMetadataReader.Read(path);
 
@@ -177,10 +177,10 @@ public sealed class RecognitionTests : IDisposable
     [Fact]
     public void Index_finds_photos_by_place_and_time()
     {
-        Write(@"2023\20230601_120000.jpg", ExifJpeg.Create(new DateTime(2023, 6, 1, 12, 0, 0), 48.1374, 11.5755));
-        Write(@"2024\20240310_090000.jpg", ExifJpeg.Create(new DateTime(2024, 3, 10, 9, 0, 0), 50.1109, 8.6821));
-        Write(@"2024\IMG-20240429-WA0000.jpg", ExifJpeg.Create(null));
-        Write(@"2007\2007-01-19_Laos (14).JPG", ExifJpeg.Create(new DateTime(2007, 1, 19, 10, 0, 0), 19.89, 102.14));
+        Write(@"Photos\2023\20230601_120000.jpg", ExifJpeg.Create(new DateTime(2023, 6, 1, 12, 0, 0), 48.1374, 11.5755));
+        Write(@"Photos\2024\20240310_090000.jpg", ExifJpeg.Create(new DateTime(2024, 3, 10, 9, 0, 0), 50.1109, 8.6821));
+        Write(@"Photos\2024\IMG-20240429-WA0000.jpg", ExifJpeg.Create(null));
+        Write(@"Photos\2007\2007-01-19_Laos (14).JPG", ExifJpeg.Create(new DateTime(2007, 1, 19, 10, 0, 0), 19.89, 102.14));
 
         var index = new PhotoIndex(Path.Combine(_root, PhotoIndex.FileName));
         var result = PhotoIndexer.Run(index, _root, false, GeoNamesGeocoder.FromLines(Cities, Admin1));
@@ -189,13 +189,13 @@ public sealed class RecognitionTests : IDisposable
         Assert.Equal(4, result.Read);
         Assert.Equal(3, result.PlacesAssigned);
 
-        Assert.Equal(@"2023\20230601_120000.jpg", Assert.Single(index.Search(new PhotoQuery("münchen")).Hits).RelativePath);
+        Assert.Equal(@"Photos\2023\20230601_120000.jpg", Assert.Single(index.Search(new PhotoQuery("münchen")).Hits).RelativePath);
         Assert.Single(index.Search(new PhotoQuery("MUENCHEN")).Hits);           // ASCII spelling
         Assert.Equal(2, index.Search(new PhotoQuery("germany")).Total);        // English country name
         Assert.Equal(2, index.Search(new PhotoQuery("de")).Total);             // country code
         Assert.Single(index.Search(new PhotoQuery("Laos")).Hits);
         Assert.Single(index.Search(new PhotoQuery("luang")).Hits);             // place name
-        Write(@"2007\2007-02-04_Cambodia_Dirtbikes (77).JPG", ExifJpeg.Create(null));
+        Write(@"Photos\2007\2007-02-04_Cambodia_Dirtbikes (77).JPG", ExifJpeg.Create(null));
         PhotoIndexer.Run(index, _root, false, null);
         Assert.Single(index.Search(new PhotoQuery("cambodia")).Hits);          // only in the file name
         Assert.Equal(2, index.Search(new PhotoQuery(From: new DateTime(2024, 1, 1), To: new DateTime(2024, 12, 31))).Total);
@@ -210,13 +210,13 @@ public sealed class RecognitionTests : IDisposable
     [Fact]
     public void Second_run_reads_only_new_files_and_drops_deleted_ones()
     {
-        Write("2023/a.jpg", ExifJpeg.Create(new DateTime(2023, 1, 1)));
-        var b = Write("2023/b.jpg", ExifJpeg.Create(new DateTime(2023, 1, 2)));
+        Write("Photos/2023/a.jpg", ExifJpeg.Create(new DateTime(2023, 1, 1)));
+        var b = Write("Photos/2023/b.jpg", ExifJpeg.Create(new DateTime(2023, 1, 2)));
         var index = new PhotoIndex(Path.Combine(_root, PhotoIndex.FileName));
         PhotoIndexer.Run(index, _root, false, null);
 
         File.Delete(b);
-        Write("2023/c.jpg", ExifJpeg.Create(new DateTime(2023, 1, 3)));
+        Write("Photos/2023/c.jpg", ExifJpeg.Create(new DateTime(2023, 1, 3)));
         var second = PhotoIndexer.Run(index, _root, false, null);
 
         Assert.Equal((1, 1, 1), (second.Read, second.Unchanged, second.Removed));
@@ -226,7 +226,7 @@ public sealed class RecognitionTests : IDisposable
     [Fact]
     public void Places_are_assigned_later_when_the_place_data_arrives()
     {
-        Write("2023/a.jpg", ExifJpeg.Create(new DateTime(2023, 1, 1), 52.52, 13.40));
+        Write("Photos/2023/a.jpg", ExifJpeg.Create(new DateTime(2023, 1, 1), 52.52, 13.40));
         var index = new PhotoIndex(Path.Combine(_root, PhotoIndex.FileName));
         PhotoIndexer.Run(index, _root, false, geocoder: null);
         Assert.Equal(0, index.Stats().WithPlace);

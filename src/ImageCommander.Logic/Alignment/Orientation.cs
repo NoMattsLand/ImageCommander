@@ -42,38 +42,52 @@ public static class Orientation
     public static bool IsFixable(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg";
 
-    /// <summary>All JPEGs in the archive whose EXIF orientation is not 1 (upright).</summary>
+    /// <summary>All JPEGs in the archive whose EXIF orientation is not 1 (upright), sorted by path.
+    /// Files are read in parallel; <paramref name="maxDegreeOfParallelism"/> -1 leaves the count to the thread pool.</summary>
     public static List<RotatedPicture> Scan(string root, Action<OrientationScanProgress>? progress = null,
-        Action<string>? log = null, CancellationToken ct = default)
+        Action<string>? log = null, CancellationToken ct = default, int maxDegreeOfParallelism = -1)
     {
         var files = ArchiveLayout.EnumerateFiles(root)
             .Where(f => IsFixable(f.Name))
             .ToList();
 
         var found = new List<RotatedPicture>();
+        var gate = new object();
+        int done = 0;
         long lastReport = 0;
-        for (int i = 0; i < files.Count; i++)
+        var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = maxDegreeOfParallelism };
+        Parallel.For(0, files.Count, options, i =>
         {
-            ct.ThrowIfCancellationRequested();
             var file = files[i];
             var relative = Path.GetRelativePath(root, file.FullName);
             try
             {
                 if (ReadOrientation(file.FullName) is var (orientation, w, h) && orientation is >= 2 and <= 8)
-                    found.Add(new RotatedPicture(relative, orientation, w, h, file.Length, file.LastWriteTime));
+                {
+                    var picture = new RotatedPicture(relative, orientation, w, h, file.Length, file.LastWriteTime);
+                    lock (gate) found.Add(picture);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log?.Invoke($"Kann {relative} nicht lesen: {ex.Message}");
             }
 
+            var finished = Interlocked.Increment(ref done);
+            if (progress == null) return;
             var now = Environment.TickCount64;
-            if (progress != null && (now - lastReport > 150 || i == files.Count - 1))
+            var last = Interlocked.Read(ref lastReport);
+            // One thread reports at a time, at most every 150 ms; the final report follows the loop.
+            if (now - last > 150 && Interlocked.CompareExchange(ref lastReport, now, last) == last)
             {
-                lastReport = now;
-                progress(new OrientationScanProgress(files.Count, i + 1, found.Count, relative));
+                int count;
+                lock (gate) count = found.Count;
+                progress(new OrientationScanProgress(files.Count, finished, count, relative));
             }
-        }
+        });
+
+        found.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
+        progress?.Invoke(new OrientationScanProgress(files.Count, files.Count, found.Count, null));
         return found;
     }
 
@@ -189,8 +203,12 @@ public static class Orientation
             meta.SetQuery(ExifHeightQuery, w);
         }
 
-        // The small preview Explorer shows must be turned too, or it stays sideways.
-        var thumbnail = frame.Thumbnail is { } t ? Upright(t, orientation) : null;
+        // The small preview Explorer shows must be turned too, or it stays sideways. Saved again it can grow past
+        // the 64 KB the EXIF block may hold ("too much metadata"), so a 160 px preview is the fallback. Leaving the
+        // preview out is no option: Windows then keeps the old, sideways one.
+        BitmapSource?[] thumbnails = frame.Thumbnail is { } t
+            ? [Upright(t, orientation), Upright(Shrink(t, 160), orientation)]
+            : [null];
 
         // What the picture must look like afterwards.
         var full = BitmapFrame.Create(new MemoryStream(jpeg, writable: false),
@@ -201,21 +219,23 @@ public static class Orientation
         {
             try
             {
-                var encoder = new JpegBitmapEncoder
+                var data = Encode(thumbnails, thumbnail =>
                 {
-                    // Setting a quality level would force re-compression.
-                    Rotation = orientation switch { 3 => Rotation.Rotate180, 6 => Rotation.Rotate90, _ => Rotation.Rotate270 },
-                };
-                encoder.Frames.Add(BitmapFrame.Create(frame, thumbnail, meta, frame.ColorContexts));
-                using var output = new MemoryStream();
-                encoder.Save(output);
-                var data = output.ToArray();
+                    var encoder = new JpegBitmapEncoder
+                    {
+                        // Setting a quality level would force re-compression.
+                        Rotation = orientation switch { 3 => Rotation.Rotate180, 6 => Rotation.Rotate90, _ => Rotation.Rotate270 },
+                    };
+                    encoder.Frames.Add(BitmapFrame.Create(frame, thumbnail, meta, frame.ColorContexts));
+                    return encoder;
+                });
                 var result = BitmapFrame.Create(new MemoryStream(data, writable: false),
                     BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
                 if (MaxDifference(expected, result) <= 4) // rounding of the inverse DCT only
                     return (data, true);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Runtime.InteropServices.COMException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or FormatException or ArithmeticException or InvalidOperationException
+                or System.Runtime.InteropServices.COMException or NotSupportedException)
             {
                 // fall back to re-compressing
             }
@@ -224,11 +244,39 @@ public static class Orientation
         if (!allowReencode)
             throw new LosslessNotPossibleException();
 
-        var reencoder = new JpegBitmapEncoder { QualityLevel = 95 };
-        reencoder.Frames.Add(BitmapFrame.Create(expected, thumbnail, meta, frame.ColorContexts));
-        using var reencoded = new MemoryStream();
-        reencoder.Save(reencoded);
-        return (reencoded.ToArray(), false);
+        return (Encode(thumbnails, thumbnail =>
+        {
+            var reencoder = new JpegBitmapEncoder { QualityLevel = 95 };
+            reencoder.Frames.Add(BitmapFrame.Create(expected, thumbnail, meta, frame.ColorContexts));
+            return reencoder;
+        }), false);
+    }
+
+    /// <summary>Saves with the first preview that fits: the full-size one, then the smaller one.</summary>
+    private static byte[] Encode(BitmapSource?[] thumbnails, Func<BitmapSource?, BitmapEncoder> create)
+    {
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                using var output = new MemoryStream();
+                create(thumbnails[i]).Save(output);
+                return output.ToArray();
+            }
+            catch (Exception ex) when (IsTooMuchMetadata(ex) && i < thumbnails.Length - 1) { }
+        }
+    }
+
+    /// <summary>How WIC reports metadata that no longer fits in the EXIF block: as a broken file or as an overflow.</summary>
+    private static bool IsTooMuchMetadata(Exception ex) => ex is FileFormatException or OverflowException;
+
+    /// <summary>The preview scaled so its longer side is at most <paramref name="max"/> pixels.</summary>
+    private static BitmapSource Shrink(BitmapSource source, int max)
+    {
+        double scale = Math.Min(1.0, (double)max / Math.Max(source.PixelWidth, source.PixelHeight));
+        var small = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+        small.Freeze();
+        return small;
     }
 
     /// <summary>The picture turned (and mirrored) the way its EXIF orientation says.</summary>

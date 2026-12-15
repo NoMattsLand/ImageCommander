@@ -1,6 +1,7 @@
 ﻿using System.IO.Hashing;
 using ImageCommander.Logic.Devices;
 using ImageCommander.Logic.Duplicates;
+using ImageCommander.Logic.Infrastructure;
 
 namespace ImageCommander.Logic.Import;
 
@@ -53,7 +54,7 @@ public sealed record ImportResult(
     string? Error = null);
 
 /// <summary>
-/// Copies new pictures from a phone into <c>DestinationRoot\&lt;year&gt;\</c>.
+/// Copies new pictures from a phone into <c>DestinationRoot\Photos\&lt;year&gt;\</c>.
 /// Each file is written to a hidden temporary file next to its target, checked for the expected size and
 /// only then renamed to its real name and recorded in the ledger. An interrupted copy therefore never
 /// leaves a half written picture in the archive, and the file is simply copied again next time.
@@ -196,7 +197,7 @@ public sealed class PhoneImporter
     {
         var file = c.File;
         var year = YearResolver.Resolve(file.Name, file.Modified);
-        var yearDir = Path.Combine(options.DestinationRoot, year.ToString());
+        var yearDir = ArchiveLayout.YearFolder(options.DestinationRoot, year);
 
         try
         {
@@ -254,7 +255,7 @@ public sealed class PhoneImporter
                     {
                         // Same picture is already in the archive under another name: remember both names, keep one copy.
                         DeleteQuietly(partial);
-                        index.RecordDuplicate(crc, copied, [.. same, Path.Combine(year.ToString(), file.Name)]);
+                        index.RecordDuplicate(crc, copied, [.. same, ArchiveLayout.YearRelativePath(year, file.Name)]);
                         ledger.Add(c.RelativePath, file.Length);
                         state.AlreadyPresent++;
                         log?.Invoke($"Same picture already in archive as {same[0]}, not copied: {file.Name}");

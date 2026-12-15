@@ -68,6 +68,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         Log("Waiting for phones. Connect a phone by USB and choose \"File transfer\" on it.");
         _monitor.Start();
+        LoadArchiveViews();
+    }
+
+    private void LoadArchiveViews()
+    {
         _ = Duplicates.LoadAsync();
         _ = Recognition.LoadAsync();
         _ = People.LoadAsync();
@@ -88,7 +93,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DestinationRoot
     {
         get => _settings.DestinationRoot;
-        set { if (_settings.DestinationRoot != value) { _settings.DestinationRoot = value; OnPropertyChanged(); SaveSettings(); _ = Duplicates.LoadAsync(); _ = Recognition.LoadAsync(); _ = People.LoadAsync(); _ = Settings.RefreshAsync(); Alignment.Reset(); } }
+        set
+        {
+            if (_settings.DestinationRoot == value) return;
+            _settings.DestinationRoot = value;
+            OnPropertyChanged();
+            SaveSettings();
+            Alignment.Reset();
+            LoadArchiveViews();
+        }
     }
 
     public bool AutoImport
@@ -357,7 +370,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// (once faces were searched before).</summary>
     internal async Task UpdateIndexAfterImportAsync()
     {
-        await Recognition.RunIndexAsync(automatic: true);
+        await Recognition.RunAfterImportAsync();
         await People.StartScan(automatic: true);
     }
 
