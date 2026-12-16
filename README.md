@@ -235,6 +235,8 @@ Smaller open points:
 
 <img width="1779" height="1139" alt="grafik" src="https://github.com/user-attachments/assets/684deda5-cda1-41bc-b5c1-e339c880d552" />
 
+<img width="2296" height="511" alt="grafik" src="https://github.com/user-attachments/assets/200785e4-7998-48df-a7e6-2f0bc813717c" />
+
 <img width="1775" height="1128" alt="grafik" src="https://github.com/user-attachments/assets/eccdcbbe-59fb-47bb-8382-a00683421d7a" />
 
 <img width="2286" height="1387" alt="grafik" src="https://github.com/user-attachments/assets/e7c43e4a-7868-48f2-8059-dbca13318eea" />
