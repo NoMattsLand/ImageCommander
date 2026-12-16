@@ -3,10 +3,1521 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:ImageCommander.UI"
+        xmlns:vm="clr-namespace:ImageCommander.UI.ViewModels"
+        xmlns:controls="clr-namespace:ImageCommander.UI.Controls"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
+        d:DataContext="{d:DesignInstance vm:MainViewModel}"
+        Title="ImageCommander" Icon="app.ico" Height="760" Width="1200" MinHeight="520" MinWidth="900"
+        Background="#F3F3F3" FontFamily="Segoe UI" FontSize="13">
 
-    </Grid>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#E0E0E0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="MinWidth" Value="90" />
+        </Style>
+
+        <!-- The window-wide Button style (min. width 90) must not reach the small calendar button inside a
+             DatePicker, or it takes the room the date needs. -->
+        <Style TargetType="DatePicker">
+            <Style.Resources>
+                <Style TargetType="Button" />
+            </Style.Resources>
+        </Style>
+
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#606060" />
+            <Setter Property="Margin" Value="2,0,0,6" />
+        </Style>
+
+        <DataTemplate DataType="{x:Type vm:PhoneViewModel}">
+            <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- phone glyph, green when attached -->
+                    <TextBlock Text="&#xE8EA;" FontFamily="Segoe MDL2 Assets" FontSize="30" VerticalAlignment="Top" Margin="0,2,14,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#90A4AE" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                        <Setter Property="Foreground" Value="#2E7D32" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <StackPanel Grid.Column="1">
+                        <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" FontSize="15" FontWeight="SemiBold"
+                                 BorderThickness="0" Background="Transparent" Padding="0" ToolTip="Click to rename" />
+                        <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,1,0,0">
+                            <Run Text="{Binding Details, Mode=OneWay}" />
+                            <Run Text="  ·  " /><Run Text="{Binding LastImport, Mode=OneWay}" />
+                        </TextBlock>
+
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#505050" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Working">
+                                            <Setter Property="Foreground" Value="#0B5CAD" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Success">
+                                            <Setter Property="Foreground" Value="#2E7D32" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Warning">
+                                            <Setter Property="Foreground" Value="#9A6700" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusKind}" Value="Error">
+                                            <Setter Property="Foreground" Value="#C62828" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
+                                         IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                        <Button Content="Add phone" Command="{Binding AddCommand}" FontWeight="SemiBold"
+                                Visibility="{Binding ShowAdd, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Import now" Command="{Binding ImportCommand}"
+                                Visibility="{Binding ShowImport, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Cancel" Command="{Binding CancelCommand}"
+                                Visibility="{Binding ShowCancel, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Remove" Command="{Binding ForgetCommand}" ToolTip="Stop importing from this phone"
+                                Visibility="{Binding ShowForget, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- left navigation -->
+        <Style x:Key="NavTabControl" TargetType="TabControl">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="#E9E9E9" BorderBrush="#DADADA" BorderThickness="0,0,1,0" Padding="8,16">
+                                <!-- as wide as the longest name (in bold when selected), at least 150 -->
+                                <StackPanel IsItemsHost="True" MinWidth="150" />
+                            </Border>
+                            <ContentPresenter Grid.Column="1" ContentSource="SelectedContent" Margin="16" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TabItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="12,9" Margin="0,0,0,2">
+                            <ContentPresenter x:Name="Hd" ContentSource="Header" TextElement.Foreground="#303030" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DEDEDE" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="White" />
+                                <!-- on the header only: a TabItem's font settings would be inherited by its content -->
+                                <Setter TargetName="Hd" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- tabs inside a page (Import: Sync / Import Images); the window-wide TabItem style is the left navigation -->
+        <Style x:Key="SubTabItem" TargetType="TabItem">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,2"
+                                Padding="14,6" Margin="0,0,4,0">
+                            <ContentPresenter x:Name="Hd" ContentSource="Header" TextElement.Foreground="#505050" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E6E6E6" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0B5CAD" />
+                                <Setter TargetName="Hd" Property="TextElement.Foreground" Value="#202020" />
+                                <Setter TargetName="Hd" Property="TextElement.FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SubTabControl" TargetType="TabControl">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource SubTabItem}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" BorderBrush="#DADADA" BorderThickness="0,0,0,1" Margin="0,0,0,12">
+                                <StackPanel IsItemsHost="True" Orientation="Horizontal" />
+                            </Border>
+                            <ContentPresenter ContentSource="SelectedContent" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StatusText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#505050" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Working">
+                    <Setter Property="Foreground" Value="#0B5CAD" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Success">
+                    <Setter Property="Foreground" Value="#2E7D32" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Warning">
+                    <Setter Property="Foreground" Value="#9A6700" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding StatusKind}" Value="Error">
+                    <Setter Property="Foreground" Value="#C62828" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="NavGlyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Margin" Value="0,0,10,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- in place of a picture that shows a person hidden in the settings -->
+        <Style x:Key="HiddenNote" TargetType="TextBlock">
+            <Setter Property="Text" Value="ausgeblendet" />
+            <Setter Property="Foreground" Value="#909090" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Visibility" Value="{Binding IsHidden, Converter={StaticResource BoolToVis}}" />
+        </Style>
+
+        <DataTemplate DataType="{x:Type vm:DuplicateGroupViewModel}">
+            <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="{Binding DeleteLabel}" Command="{Binding DeleteMarkedCommand}"
+                                Padding="8,1" MinWidth="0" FontSize="11.5"
+                                ToolTip="Markierte Dateien dieser Gruppe in den Papierkorb verschieben" />
+                        <TextBlock Text="{Binding Header}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding Files}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border x:Name="Tile" Width="200" Margin="0,0,8,8" Padding="6" CornerRadius="4"
+                                        BorderThickness="2" BorderBrush="#E0E0E0" Background="White">
+                                    <StackPanel>
+                                        <Button Command="{Binding OpenCommand}" Height="150" Cursor="Hand" Padding="0"
+                                                Background="#F4F4F4" BorderThickness="0" ToolTip="Öffnen">
+                                            <Grid>
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                                <TextBlock x:Name="NoPreview" Text="{Binding State}" Foreground="#909090"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                            </Grid>
+                                        </Button>
+                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="12" Margin="0,4,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding RelativePath}" />
+                                        <TextBlock Text="{Binding Folder}" FontFamily="Consolas" FontSize="11" Foreground="#707070"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding RelativePath}" />
+                                        <DockPanel Margin="0,4,0,0">
+                                            <Button DockPanel.Dock="Right" Content="Zeigen" Command="{Binding ShowCommand}"
+                                                    Padding="6,1" MinWidth="0" FontSize="11" ToolTip="Im Explorer zeigen" />
+                                            <CheckBox x:Name="DeleteBox" Content="Löschen" IsChecked="{Binding MarkedForDelete}"
+                                                      IsEnabled="{Binding Exists}" VerticalAlignment="Center" FontSize="11.5"
+                                                      ToolTip="Zum Löschen markieren. Eine Datei jeder Gruppe bleibt immer erhalten." />
+                                        </DockPanel>
+                                        <Button Content="Nur diese behalten" Command="{Binding KeepOnlyThisCommand}"
+                                                Margin="0,4,0,0" Padding="6,1" MinWidth="0" FontSize="11"
+                                                ToolTip="Alle anderen vorhandenen Dateien dieser Gruppe zum Löschen markieren" />
+                                    </StackPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding MarkedForDelete}" Value="True">
+                                        <Setter TargetName="Tile" Property="BorderBrush" Value="#D32F2F" />
+                                        <Setter TargetName="Tile" Property="Background" Value="#FDECEA" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Exists}" Value="False">
+                                        <Setter TargetName="Tile" Property="Opacity" Value="0.55" />
+                                        <Setter TargetName="NoPreview" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsPicture}" Value="False">
+                                        <Setter TargetName="NoPreview" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <TabControl Style="{StaticResource NavTabControl}">
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8B5;" Style="{StaticResource NavGlyph}" Foreground="#1E88E5" />
+                    <TextBlock Text="Import" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" MinHeight="180" />
+                    <RowDefinition Height="6" />
+                    <RowDefinition Height="170" MinHeight="80" />
+                </Grid.RowDefinitions>
+
+                <!-- destination: the archive both the phone sync and the folder import copy into -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="ZIELORDNER (ARCHIV) FÜR SYNC UND IMPORT" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Öffnen" Command="{Binding OpenDestinationCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Ändern…" Command="{Binding BrowseCommand}" />
+                            <TextBox Text="{Binding DestinationRoot, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,4,0,8"
+                                   Text="Bilder kommen in einen Ordner pro Jahr (z. B. …\Photos\2025). Bilder, die schon im Archiv sind, werden nicht noch einmal kopiert." />
+                        <CheckBox Content="Videos mitnehmen" IsChecked="{Binding IncludeVideos}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </Border>
+
+                <TabControl Grid.Row="1" Style="{StaticResource SubTabControl}">
+                    <!-- phones -->
+                    <TabItem Header="Sync">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,0,0,6"
+                                           Text="Camera and WhatsApp folders on internal storage and SD card are searched." />
+                                <WrapPanel>
+                                    <CheckBox Content="Import automatically when a phone is connected" IsChecked="{Binding AutoImport}" Margin="0,0,20,4" />
+                                    <CheckBox Content="Include pictures I sent on WhatsApp" IsChecked="{Binding IncludeWhatsAppSent}" Margin="0,0,20,4" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="PHONES" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Phones}" />
+                                </ScrollViewer>
+                                <Border Style="{StaticResource Card}" VerticalAlignment="Top"
+                                        Visibility="{Binding HasNoPhones, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock TextWrapping="Wrap" Foreground="#606060">
+                                        No phone yet. Connect an Android phone with a USB cable, unlock it and choose
+                                        <Run FontWeight="SemiBold" Text="File transfer" /> in its USB notification.
+                                        It shows up here and you can add it with <Run FontWeight="SemiBold" Text="Add phone" />.
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+
+                    <!-- folders on the PC -->
+                    <TabItem Header="Import Images">
+                        <DockPanel DataContext="{Binding FolderImport}">
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="Importieren" Command="{Binding ImportCommand}" FontWeight="SemiBold" />
+                                        <Button Content="Abbrechen" Command="{Binding CancelCommand}"
+                                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+                                    <Button Content="Ordner hinzufügen…" Command="{Binding AddFolderCommand}" Margin="0" HorizontalAlignment="Left" />
+                                </DockPanel>
+                                <TextBlock Foreground="#808080" FontSize="11.5" Margin="0,6,0,0" TextWrapping="Wrap"
+                                           Text="Die Bilder der Ordner (mit Unterordnern) werden ins Archiv kopiert, die Ordner selbst bleiben unverändert. Der Zielordner und seine Unterordner können nicht gewählt werden. Mit „Als Album“ kommen alle Bilder des Ordners in ein Album, auch die, die schon im Archiv waren." />
+                                <TextBlock Text="{Binding Status}" Foreground="#C62828" TextWrapping="Wrap" Margin="0,6,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                                    <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}"
+                                                 IsIndeterminate="{Binding IsIndeterminate, Mode=OneWay}" />
+                                    <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="ORDNER" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding Folders}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource Card}" Margin="0,0,0,6" Padding="12,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="#C79A2C"
+                                                                   VerticalAlignment="Top" Margin="0,2,12,0" />
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Text="{Binding Path}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding Path}" />
+                                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                                <CheckBox Content="Als Album:" IsChecked="{Binding AsAlbum}" VerticalAlignment="Center" />
+                                                                <TextBox Text="{Binding AlbumName, UpdateSourceTrigger=PropertyChanged}" Width="260"
+                                                                         Margin="8,0,0,0" Padding="4,2" IsEnabled="{Binding AsAlbum}"
+                                                                         ToolTip="Name des Albums; gibt es schon ein Album mit diesem Namen, kommen die Bilder dazu" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Status}" Style="{StaticResource StatusText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="2" Content="Entfernen" Command="{Binding RemoveCommand}" VerticalAlignment="Top"
+                                                                Padding="8,2" MinWidth="0" ToolTip="Ordner aus der Liste nehmen (es wird nichts gelöscht)" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <Border Style="{StaticResource Card}" VerticalAlignment="Top"
+                                        Visibility="{Binding HasNoFolders, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock TextWrapping="Wrap" Foreground="#606060">
+                                        Noch kein Ordner gewählt. Mit <Run FontWeight="SemiBold" Text="Ordner hinzufügen…" /> einen oder mehrere
+                                        Ordner mit Bildern wählen, dann <Run FontWeight="SemiBold" Text="Importieren" />.
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+
+                <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                <!-- log -->
+                <DockPanel Grid.Row="3">
+                    <DockPanel DockPanel.Dock="Top">
+                        <Button DockPanel.Dock="Right" Content="Log files" Command="{Binding OpenLogFolderCommand}" Margin="0,0,0,6" Padding="8,2" MinWidth="0" />
+                        <TextBlock Text="ACTIVITY" Style="{StaticResource Heading}" VerticalAlignment="Bottom" />
+                    </DockPanel>
+                    <ListBox x:Name="LogList" ItemsSource="{Binding LogLines}" FontFamily="Consolas" FontSize="12"
+                             BorderBrush="#E0E0E0" ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+                </DockPanel>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE8C8;" Style="{StaticResource NavGlyph}" Foreground="#F57C00" />
+                    <TextBlock Text="Duplikate finden" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Duplicates}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="DUPLIKATE IM ARCHIV" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                            <Button DockPanel.Dock="Right" Content="Alles neu prüfen" Command="{Binding RecheckAllCommand}"
+                                    ToolTip="Berechnet die Prüfsumme (CRC) jeder Datei neu, statt gespeicherte zu verwenden. Dauert so lange wie die erste Suche." />
+                            <Button DockPanel.Dock="Right" Content="Duplikate suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold"
+                                    ToolTip="Berechnet Prüfsummen nur für neue und geänderte Dateien" />
+                            <TextBox Text="{Binding ScanFolder, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0">
+                            Vergleicht alle Bilder per CRC32. Die CRCs werden in
+                            <Hyperlink Command="{Binding OpenIndexCommand}"><Run Text="_photo-index.db" /></Hyperlink>
+                            im Archivordner gespeichert und nur für neue oder geänderte Dateien neu berechnet.
+                            Gefundene Duplikate bleiben dort mit allen Namen gespeichert; der Synch kopiert sie nicht erneut,
+                            auch wenn du eine Kopie löschst.
+                        </TextBlock>
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#505050"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+
+                <DockPanel Grid.Row="1" Margin="0,0,0,6">
+                    <Button DockPanel.Dock="Right" Content="{Binding DeleteAllLabel}" Command="{Binding DeleteAllMarkedCommand}"
+                            Margin="12,0,0,0" Padding="8,1" MinWidth="0"
+                            ToolTip="Alle markierten Dateien in allen Gruppen in den Papierkorb verschieben" />
+                    <Button DockPanel.Dock="Right" Content="Alle bis auf eine löschen" Command="{Binding DeleteAllButOneCommand}"
+                            Margin="12,0,0,0" Padding="8,1" MinWidth="0"
+                            ToolTip="Markiert in jeder Gruppe alle vorhandenen Dateien bis auf eine (bevorzugt ohne Kopie-Endung, kürzester Pfad) und verschiebt sie nach Rückfrage in den Papierkorb. Bei Abbrechen bleiben die Markierungen zum Prüfen stehen." />
+                    <TextBlock Text="{Binding Summary}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <ListBox Grid.Row="2" ItemsSource="{Binding Groups}" Background="Transparent" BorderThickness="0"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE7AD;" Style="{StaticResource NavGlyph}" Foreground="#00897B" />
+                    <TextBlock Text="Ausrichtung korrigieren" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Alignment}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="NICHT AUFRECHT GESPEICHERTE BILDER" Style="{StaticResource Heading}" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox DockPanel.Dock="Right" Content="Maximal parallel" IsChecked="{Binding MaximizeParallel}"
+                                      VerticalAlignment="Center" Margin="8,0"
+                                      ToolTip="Ohne Grenze: Windows entscheidet, wie viele Bilder gleichzeitig gesucht und gedreht werden. Sonst höchstens 4. Braucht mehr Arbeitsspeicher." />
+                            <Button DockPanel.Dock="Right" Content="{Binding FixReencodeLabel}" Command="{Binding FixReencodeCommand}"
+                                    ToolTip="Dreht die übrigen Bilder, indem sie neu gespeichert werden (JPEG-Qualität 95). Die Dateien werden oft deutlich größer." />
+                            <Button DockPanel.Dock="Right" Content="{Binding FixLosslessLabel}" Command="{Binding FixLosslessCommand}"
+                                    ToolTip="Dreht nur Bilder, die ohne Qualitätsverlust gedreht werden können. Alle anderen bleiben unverändert." />
+                            <Button DockPanel.Dock="Right" Content="Bilder suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold" />
+                            <TextBox Text="{Binding ScanFolder, Mode=OneWay}" IsReadOnly="True" Padding="4,3" VerticalContentAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0">
+                            Findet JPEGs, die gedreht gespeichert sind und nur durch die EXIF-Ausrichtung aufrecht erscheinen.
+                            Programme, die diese Angabe nicht beachten (Fernseher, ältere Programme, manche Webseiten), zeigen sie seitlich.
+                            <Run FontWeight="SemiBold" Text="Ausrichtung korrigieren" /> dreht die Bildpunkte und setzt die Angabe auf aufrecht;
+                            Dateidatum bleibt erhalten. Die alte CRC bleibt in _photo-index.db gespeichert, damit der Synch das Original vom Handy nicht erneut kopiert.
+                        </TextBlock>
+                        <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
+                            <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                            <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="#505050" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Row="1" Text="{Binding Summary}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,6" />
+
+                <ListBox Grid.Row="2" ItemsSource="{Binding Pictures}" Background="Transparent" BorderThickness="0"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <ContentPresenter />
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,8" Padding="10">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,14,0">
+                                        <StackPanel Width="170">
+                                            <Border Height="170" Background="#F2F2F2">
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160" />
+                                                    <TextBlock Style="{StaticResource HiddenNote}" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Text="gespeichert" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
+                                        </StackPanel>
+                                        <TextBlock Text="&#xE72A;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="8,0" Foreground="#1E88E5" />
+                                        <StackPanel Width="170">
+                                            <Border Height="170" Background="#F2F2F2">
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" MaxWidth="160" MaxHeight="160"
+                                                           LayoutTransform="{Binding UprightTransform}" />
+                                                    <TextBlock Style="{StaticResource HiddenNote}" />
+                                                </Grid>
+                                            </Border>
+                                            <TextBlock Text="danach" HorizontalAlignment="Center" Foreground="#808080" FontSize="11" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding RelativePath}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Action}" Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding Details}" Foreground="#808080" FontSize="11.5" Margin="0,2,0,8" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Ausrichtung korrigieren" Command="{Binding FixCommand}" />
+                                            <Button Content="Zeigen" Command="{Binding ShowCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Result}" Foreground="#2E7D32" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE9D2;" Style="{StaticResource NavGlyph}" Foreground="#D81B60" />
+                    <TextBlock Text="Analyse" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <!-- one tab per analysis; time and place come first, the others build on it -->
+            <TabControl Style="{StaticResource SubTabControl}">
+                <TabItem Header="Zeit, Ort und Bewertung">
+                    <Border Style="{StaticResource Card}" VerticalAlignment="Top" DataContext="{Binding Recognition}">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                        Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                                <Button DockPanel.Dock="Right" Content="Alles neu einlesen" Command="{Binding RereadAllCommand}"
+                                        ToolTip="Wie Analysieren, liest aber jede Datei neu ein, auch unveränderte. Gesichter, Namen, Alben und Bewertungen bleiben erhalten. Dauert so lange wie die erste Analyse." />
+                                <Button DockPanel.Dock="Right" Content="Analysieren" Command="{Binding AnalyzeCommand}" FontWeight="SemiBold"
+                                        ToolTip="Analysiert alle neuen und geänderten Bilder (das oben Angehakte) in einem Durchgang. Schon analysierte Bilder werden übersprungen." />
+                                <TextBlock Text="ZEIT, ORT UND BEWERTUNG" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                            </DockPanel>
+
+                            <!-- what to analyse: one or both, in one pass -->
+                            <CheckBox IsChecked="{Binding AnalyzeTimeAndPlace}" Margin="0,8,0,0">
+                                <TextBlock TextWrapping="Wrap">
+                                    <Run FontWeight="SemiBold" Text="Zeit und Ort" />
+                                    <Run Foreground="#606060" Text="  Aufnahmezeit, GPS-Position und Ort, Auflösung, Kamera, Drehung und alle EXIF-Daten" />
+                                </TextBlock>
+                            </CheckBox>
+                            <CheckBox IsChecked="{Binding AnalyzeRating}" IsEnabled="{Binding IsQualityModelAvailable}" Margin="0,4,0,0">
+                                <TextBlock TextWrapping="Wrap">
+                                    <Run FontWeight="SemiBold" Text="Bewertung" />
+                                    <Run Foreground="#606060" Text="  KI-Bewertung 1–10 (Motiv, Licht, Aufbau) und Schärfe; für „Qualität“ und die Sterne in Bilder ansehen" />
+                                </TextBlock>
+                            </CheckBox>
+                            <TextBlock Foreground="#2E7D32" FontSize="11.5" Margin="20,4,0,0" TextWrapping="Wrap"
+                                       Text="Tipp: Beides zusammen ist schneller. Jedes Bild wird dann nur einmal von der Platte gelesen; Zeit und Ort kommen aus denselben Daten, die die Bewertung braucht." />
+
+                            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#505050" Margin="0,10,0,0" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                                <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                                <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Stats}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            <DockPanel Margin="0,6,0,0">
+                                <Button DockPanel.Dock="Right" Command="{Binding DownloadGeoCommand}"
+                                        Content="Ortsdaten laden (GeoNames, ca. 10 MB)" ToolTip="Einmaliger Download von download.geonames.org"
+                                        Visibility="{Binding IsGeoMissing, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding GeoStatus}" Foreground="#808080" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                            <DockPanel Margin="0,6,0,0">
+                                <Button DockPanel.Dock="Right" Command="{Binding DownloadQualityModelCommand}" Content="{Binding DownloadQualityModelLabel}"
+                                        ToolTip="Einmaliger Download: CLIP (huggingface.co) und LAION Aesthetic Predictor (github.com)"
+                                        Visibility="{Binding IsQualityModelMissing, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding QualityStatus}" Foreground="#808080" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </TabItem>
+
+                <TabItem Header="Gesichter und Personen">
+                    <!-- the face search, and below it the people and their faces -->
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Margin="0,0,0,10" DataContext="{Binding People}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="Abbrechen" Command="{Binding CancelCommand}"
+                                            Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                                    <Button DockPanel.Dock="Right" Content="Gesichter suchen" Command="{Binding ScanCommand}" FontWeight="SemiBold"
+                                            ToolTip="Aktualisiert Zeit und Ort, sucht Gesichter in neuen Bildern und gruppiert ähnliche Gesichter" />
+                                    <TextBlock Text="GESICHTER SUCHEN" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="2,0,0,0" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#505050" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                <StackPanel Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                                    <ProgressBar Height="8" Maximum="100" Value="{Binding Progress, Mode=OneWay}" />
+                                    <TextBlock Text="{Binding ProgressText}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Stats}" Foreground="#808080" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <DockPanel Margin="0,6,0,0">
+                                    <Button DockPanel.Dock="Right" Command="{Binding DownloadModelsCommand}"
+                                            Content="Modelle laden (ca. 37 MB)" ToolTip="Einmaliger Download von github.com/opencv/opencv_zoo"
+                                            Visibility="{Binding IsModelMissing, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding ModelStatus}" Foreground="#808080" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- people and groups | faces -->
+                        <Grid DataContext="{Binding People}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="260" MinWidth="160" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" MinWidth="300" />
+                            </Grid.ColumnDefinitions>
+                            <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" MinHeight="70" />
+                                    <RowDefinition Height="10" />
+                                    <RowDefinition Height="2*" MinHeight="70" />
+                                </Grid.RowDefinitions>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Top" Text="PERSONEN" Style="{StaticResource Heading}" />
+                                    <!-- faces can be dropped onto a name here -->
+                                    <ListBox x:Name="PersonsList" ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                                             DragOver="PersonsList_DragOver" DragLeave="PersonsList_DragLeave" Drop="PersonsList_Drop">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
+                                                    <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="20" Margin="0,0,8,0" ClipToBounds="True" Background="#E0E0E0">
+                                                        <Border.Clip>
+                                                            <EllipseGeometry Center="20,20" RadiusX="20" RadiusY="20" />
+                                                        </Border.Clip>
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                    </Border>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Bilder" />
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Note}" Foreground="#0B5CAD" FontSize="11"
+                                                                   Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
+                                <GridSplitter Grid.Row="1" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                                <DockPanel Grid.Row="2">
+                                    <TextBlock DockPanel.Dock="Top" Text="UNBENANNTE GRUPPEN" Style="{StaticResource Heading}" />
+                                    <ListBox ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Background="Transparent" Cursor="Hand" Margin="0,1">
+                                                    <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="4" Margin="0,0,8,0" ClipToBounds="True" Background="#E0E0E0">
+                                                        <Grid>
+                                                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                            <TextBlock Text="?" FontSize="20" Foreground="#808080" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                       Visibility="{Binding IsUnknown, Converter={StaticResource BoolToVis}}" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Gesichter" />
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Note}" Foreground="#909090" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                                   Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
+                            </Grid>
+
+                            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="12,10">
+                                <Grid>
+                                    <DockPanel Visibility="{Binding HasCurrent, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                            <TextBlock Text="{Binding FacesText}" FontWeight="SemiBold" Foreground="#404040" TextWrapping="Wrap" />
+                                            <WrapPanel Margin="0,8,0,0">
+                                                <TextBlock Text="Name" VerticalAlignment="Center" Margin="0,0,6,4" />
+                                                <ComboBox IsEditable="True" ItemsSource="{Binding PersonNames}" Text="{Binding NameText, UpdateSourceTrigger=PropertyChanged}"
+                                                          Width="200" Margin="0,0,0,4" ToolTip="Neuer Name, oder ein vorhandener: dann werden beide zu einer Person">
+                                                    <ComboBox.InputBindings>
+                                                        <KeyBinding Key="Enter" Command="{Binding NameCommand}" />
+                                                    </ComboBox.InputBindings>
+                                                </ComboBox>
+                                                <Button Content="Benennen" Command="{Binding NameCommand}" FontWeight="SemiBold" Margin="6,0,12,4"
+                                                        ToolTip="Gibt den markierten Gesichtern (oder allen) diesen Namen" />
+                                                <Button Content="{Binding SaveText}" Command="{Binding SaveCommand}" FontWeight="SemiBold" Margin="0,0,6,4" MinWidth="0"
+                                                        Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
+                                                        ToolTip="Bestätigt alle Vorschläge ohne rotes X und entfernt die Gesichter mit X; sie werden dieser Person nicht wieder vorgeschlagen" />
+                                                <Button Content="Ignorieren" Command="{Binding IgnoreCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                        Visibility="{Binding IsGroupShown, Converter={StaticResource BoolToVis}}"
+                                                        ToolTip="Fremde oder Fehlerkennungen ausblenden (die ausgewählten Gesichter)" />
+                                                <Button Content="Fotos zeigen" Command="{Binding ShowPhotosCommand}" Margin="0,0,6,4" MinWidth="0"
+                                                        Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}"
+                                                        ToolTip="Alle Bilder dieser Person im Tab Bilder ansehen zeigen, mit Ort und Zeit kombinierbar" />
+                                                <Button Content="Name löschen" Command="{Binding DeletePersonCommand}" Margin="0,0,0,4" MinWidth="0"
+                                                        Visibility="{Binding IsPersonShown, Converter={StaticResource BoolToVis}}" />
+                                            </WrapPanel>
+                                            <TextBlock Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding HintText}" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasPages, Converter={StaticResource BoolToVis}}">
+                                                <Button Command="{Binding PreviousPageCommand}" Margin="0" MinWidth="0" Padding="10,2" ToolTip="Die vorigen 600 Gesichter">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="&#xE76B;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#D81B60" />
+                                                        <TextBlock Text="Zurück" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <TextBlock Text="{Binding PageText}" VerticalAlignment="Center" Margin="10,0" Foreground="#404040" />
+                                                <Button Command="{Binding NextPageCommand}" Margin="0" MinWidth="0" Padding="10,2" ToolTip="Die nächsten 600 Gesichter">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="Weiter" />
+                                                        <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="#D81B60" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" MinWidth="200" />
+                                                <ColumnDefinition Width="10" />
+                                                <ColumnDefinition Width="340" MinWidth="160" />
+                                            </Grid.ColumnDefinitions>
+                                            <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+
+                                            <!-- the picture of the face clicked last (or the first), the face marked -->
+                                            <DockPanel Grid.Column="2">
+                                                <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                                    <TextBlock Text="{Binding PreviewText}" FontSize="11.5" Foreground="#606060" TextWrapping="Wrap" />
+                                                    <WrapPanel Margin="0,6,0,0">
+                                                        <Button Content="Öffnen" Command="{Binding OpenPreviewCommand}" Margin="0,0,6,0" MinWidth="0" Padding="10,3" />
+                                                        <Button Content="Im Explorer" Command="{Binding ShowPreviewInExplorerCommand}" Margin="0" MinWidth="0" Padding="10,3" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+                                                <Viewbox Stretch="Uniform" StretchDirection="Both" VerticalAlignment="Top">
+                                                    <Grid Width="{Binding PreviewImage.PixelWidth}" Height="{Binding PreviewImage.PixelHeight}">
+                                                        <Image Source="{Binding PreviewImage}" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        <Canvas>
+                                                            <Rectangle Canvas.Left="{Binding PreviewBox.X}" Canvas.Top="{Binding PreviewBox.Y}"
+                                                                       Width="{Binding PreviewBox.Width}" Height="{Binding PreviewBox.Height}"
+                                                                       Stroke="#FFC107" StrokeThickness="{Binding PreviewStroke}" RadiusX="4" RadiusY="4" />
+                                                        </Canvas>
+                                                    </Grid>
+                                                </Viewbox>
+                                            </DockPanel>
+
+                                        <ListBox x:Name="FacesList" ItemsSource="{Binding Faces}" BorderThickness="0" Background="Transparent"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 PreviewMouseLeftButtonDown="FacesList_PreviewMouseLeftButtonDown" PreviewMouseMove="FacesList_PreviewMouseMove"
+                                                 PreviewMouseLeftButtonUp="FacesList_PreviewMouseLeftButtonUp"
+                                                 PreviewMouseRightButtonDown="FacesList_PreviewMouseRightButtonDown"
+                                                 PreviewMouseRightButtonUp="FacesList_PreviewMouseRightButtonUp">
+                                            <ListBox.Style>
+                                                <!-- in a group a click toggles one face (all start selected); elsewhere Ctrl/Shift pick several -->
+                                                <Style TargetType="ListBox">
+                                                    <Setter Property="SelectionMode" Value="Extended" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPickMode}" Value="True">
+                                                            <Setter Property="SelectionMode" Value="Multiple" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ListBox.Style>
+                                            <ListBox.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ListBox.ItemsPanel>
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                                    <Setter Property="Padding" Value="2" />
+                                                    <Setter Property="Margin" Value="2" />
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Width="88" Height="88" CornerRadius="4" ClipToBounds="True" ToolTip="{Binding ToolTip}" BorderThickness="2">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSuggestion}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                                    </DataTrigger>
+                                                                    <!-- its picture is shown on the right -->
+                                                                    <DataTrigger Binding="{Binding IsPreview}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="#FFC107" />
+                                                                    </DataTrigger>
+                                                                    <!-- red X: not this person, or (in a group) someone else; goes to Unbekannt when saved or named -->
+                                                                    <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="#C62828" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <Grid>
+                                                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill">
+                                                                <Image.Style>
+                                                                    <Style TargetType="Image">
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                                                                <Setter Property="Opacity" Value="0.4" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Image.Style>
+                                                            </Image>
+                                                            <!-- still to confirm: blue ? -->
+                                                            <Border Width="20" Height="20" CornerRadius="10" Background="#3B82F6" BorderBrush="White" BorderThickness="1.5"
+                                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                                                    Visibility="{Binding IsSuggestion, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="?" Foreground="White" FontWeight="Bold" FontSize="12"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                                            </Border>
+                                                            <!-- confirmed: green check -->
+                                                            <Border Width="20" Height="20" CornerRadius="10" Background="#2E7D32" BorderBrush="White" BorderThickness="1.5"
+                                                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                                                    Visibility="{Binding IsConfirmed, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" Foreground="White" FontSize="10"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <!-- does not belong: red X over the face -->
+                                                            <Viewbox Margin="14" Visibility="{Binding IsRejected, Converter={StaticResource BoolToVis}}">
+                                                                <Canvas Width="10" Height="10">
+                                                                    <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Stroke="White" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                    <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Stroke="#D32F2F" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                </Canvas>
+                                                            </Viewbox>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                        </Grid>
+                                    </DockPanel>
+                                    <TextBlock TextWrapping="Wrap" Foreground="#606060" VerticalAlignment="Top"
+                                               Visibility="{Binding HasNoCurrent, Converter={StaticResource BoolToVis}}">
+                                        Noch keine Gesichter. <Run FontWeight="SemiBold" Text="Gesichter suchen" /> findet die Gesichter in allen Bildern
+                                        und legt ähnliche Gesichter in Gruppen. Gib einer Gruppe einen Namen, dann lässt sich im Tab Bilder ansehen nach
+                                        dieser Person suchen, auch zusammen mit Ort und Zeit.
+                                    </TextBlock>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </TabItem>
+        <TabItem x:Name="RecognitionTab">
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE721;" Style="{StaticResource NavGlyph}" Foreground="#8E24AA" />
+                    <TextBlock Text="Bilder ansehen" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <Grid DataContext="{Binding Recognition}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid.Resources>
+                    <!-- right click on pictures (list, list with pictures, tiles); acts on all marked pictures -->
+                    <ContextMenu x:Key="PhotoMenu" x:Shared="False">
+                        <MenuItem Header="Zu Album hinzufügen" ItemsSource="{Binding AlbumTargets}" IsEnabled="{Binding HasAlbums}">
+                            <MenuItem.ItemContainerStyle>
+                                <Style TargetType="MenuItem">
+                                    <!-- a TextBlock, so "_" in a name is not taken as an access key -->
+                                    <Setter Property="HeaderTemplate">
+                                        <Setter.Value>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Name}" />
+                                            </DataTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Setter Property="Command" Value="{Binding AddCommand}" />
+                                </Style>
+                            </MenuItem.ItemContainerStyle>
+                        </MenuItem>
+                        <MenuItem Header="Neues Album mit Auswahl…" Command="{Binding NewAlbumFromSelectionCommand}" />
+                        <MenuItem Command="{Binding RemoveFromAlbumCommand}"
+                                  Visibility="{Binding IsAlbumFilterActive, Converter={StaticResource BoolToVis}}">
+                            <MenuItem.Header>
+                                <TextBlock Text="{Binding RemoveFromAlbumHeader}" />
+                            </MenuItem.Header>
+                        </MenuItem>
+                        <Separator />
+                        <MenuItem Header="Öffnen" Command="{Binding OpenFileCommand}" />
+                        <MenuItem Header="Im Explorer zeigen" Command="{Binding ShowInExplorerCommand}" />
+                    </ContextMenu>
+                </Grid.Resources>
+
+                <!-- filters: chosen one after the other, each narrows the lists on the left -->
+                <Border Style="{StaticResource Card}" Margin="0,0,0,10" Padding="16,10">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Alle Filter entfernen" Command="{Binding ResetCommand}" />
+                            <Button DockPanel.Dock="Right" Content="Suchen" Command="{Binding SearchCommand}" FontWeight="SemiBold" IsDefault="False" />
+                            <WrapPanel VerticalAlignment="Center">
+                                <TextBlock Text="Suche" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <TextBox Text="{Binding PlaceText, UpdateSourceTrigger=PropertyChanged}" Width="200" Padding="4,3" VerticalContentAlignment="Center"
+                                         ToolTip="Ort, Stadt, Bundesland, Land oder Teil des Dateinamens. Mehrere Wörter grenzen ein. Enter sucht.">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="von" VerticalAlignment="Center" Margin="14,0,6,0" />
+                                <DatePicker SelectedDate="{Binding From}" Width="130" ToolTip="Leer lassen: alle Jahre. Ein Datum hebt den Album-Filter auf." />
+                                <TextBlock Text="bis" VerticalAlignment="Center" Margin="8,0,6,0" />
+                                <DatePicker SelectedDate="{Binding To}" Width="130" ToolTip="Leer lassen: alle Jahre. Ein Datum hebt den Album-Filter auf." />
+                                <CheckBox Content="nur mit GPS" IsChecked="{Binding OnlyWithLocation}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                <TextBlock Text="Qualität" VerticalAlignment="Center" Margin="14,0,6,0" />
+                                <ComboBox SelectedIndex="{Binding QualityIndex}" Width="170"
+                                          ToolTip="Nach der KI-Bewertung („Bilder bewerten“): unscharfe Bilder fallen immer heraus. Gemessen an allen bewerteten Bildern des Archivs.">
+                                    <ComboBoxItem Content="Alle Bilder" />
+                                    <ComboBoxItem Content="Gute (beste 30 %)" />
+                                    <ComboBoxItem Content="Nur die besten (10 %)" />
+                                </ComboBox>
+                                <!-- rating at least n of 10: a click on a star sets n, a click on the same star turns it off -->
+                                <TextBlock Text="Bewertung" VerticalAlignment="Center" Margin="14,0,4,0" />
+                                <ItemsControl ItemsSource="{Binding Stars}" VerticalAlignment="Center">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Command="{Binding SelectCommand}" ToolTip="{Binding ToolTip}" MinWidth="0" Margin="0" Padding="1,0"
+                                                    Background="Transparent" BorderThickness="0" Cursor="Hand" Focusable="False">
+                                                <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="&#xE734;" />
+                                                            <Setter Property="Foreground" Value="#B0B0B0" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsLit}" Value="True">
+                                                                    <Setter Property="Text" Value="&#xE735;" />
+                                                                    <Setter Property="Foreground" Value="#F5B301" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding StarsText}" VerticalAlignment="Center" Margin="4,0,0,0" Foreground="#606060" />
+                            </WrapPanel>
+                        </DockPanel>
+                        <DockPanel Margin="0,8,0,0" MinHeight="26">
+                            <TextBlock Text="FILTER" Style="{StaticResource Heading}" VerticalAlignment="Center" Margin="2,0,10,0" />
+                            <TextBlock Text="Wähle links einen ersten Filter (Jahr oder Album, Ort, Person). Die anderen Listen zeigen dann nur noch, was dazu passt; so lässt sich Schritt für Schritt eingrenzen."
+                                       Foreground="#909090" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       Visibility="{Binding HasNoActiveFilters, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding ActiveFilters}" VerticalAlignment="Center"
+                                          Visibility="{Binding HasActiveFilters, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                            <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="#8E24AA"
+                                                       VerticalAlignment="Center" Margin="2,0,8,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Number}" Value="1">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Border Background="#E8F0FE" BorderBrush="#C4D7F5" BorderThickness="1" CornerRadius="12" Padding="4,2,4,2">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Border Background="#1A73E8" CornerRadius="9" Width="18" Height="18" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Number}" Foreground="White" FontSize="11" FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Kind}" Foreground="#5F6B7A" FontSize="11.5" VerticalAlignment="Center" Margin="6,0,4,0" />
+                                                    <TextBlock Text="{Binding Label}" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis" />
+                                                    <Button Command="{Binding RemoveCommand}" ToolTip="Diesen Filter entfernen" Margin="6,0,0,0" MinWidth="0" Padding="4,2"
+                                                            Background="Transparent" BorderThickness="0" Cursor="Hand" VerticalAlignment="Center">
+                                                        <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="9" Foreground="#C62828" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- years / places | results | preview -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="240" MinWidth="140" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" MinWidth="250" />
+                        <ColumnDefinition x:Name="PreviewSplitterColumn" Width="10" />
+                        <ColumnDefinition x:Name="PreviewColumn" Width="300" MinWidth="160" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- drag the gaps between the columns (and between years and places) to resize -->
+                    <GridSplitter Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
+                    <GridSplitter Grid.Column="3" Width="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"
+                                  Visibility="{Binding ShowPreview, Converter={StaticResource BoolToVis}}" />
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="2*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="*" MinHeight="70" />
+                            <RowDefinition Height="10" />
+                            <RowDefinition Height="1.5*" MinHeight="120" />
+                        </Grid.RowDefinitions>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal">
+                                <TextBlock Text="JAHR" Style="{StaticResource Heading}" />
+                                <TextBlock Text="oder Album" Foreground="#A0A0A0" FontSize="11" Margin="6,1,0,0" />
+                            </StackPanel>
+                            <ListBox ItemsSource="{Binding Years}" SelectedItem="{Binding SelectedYear}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="1" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="2">
+                            <TextBlock DockPanel.Dock="Top" Text="ORTE" Style="{StaticResource Heading}" />
+                            <ListBox ItemsSource="{Binding Places}" SelectedItem="{Binding SelectedPlace}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="3" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="4">
+                            <TextBlock DockPanel.Dock="Top" Text="PERSONEN" Style="{StaticResource Heading}" />
+                            <Grid>
+                                <ListBox ItemsSource="{Binding Persons}" SelectedItem="{Binding SelectedPerson}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="Personen werden im Tab Personen benannt." Foreground="#909090" FontSize="11.5" TextWrapping="Wrap" Margin="8"
+                                           IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Persons.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
+                        <GridSplitter Grid.Row="5" Height="10" HorizontalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext" Cursor="SizeNS" />
+                        <DockPanel Grid.Row="6">
+                            <DockPanel DockPanel.Dock="Top">
+                                <Button DockPanel.Dock="Right" Command="{Binding NewAlbumCommand}" Margin="0" MinWidth="0" Padding="8,1"
+                                        ToolTip="Neues (leeres) Album anlegen" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="10" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="#2E7D32" />
+                                        <TextBlock Text="Neu" />
+                                    </StackPanel>
+                                </Button>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="ALBUM" Style="{StaticResource Heading}" />
+                                    <TextBlock Text="oder Jahr" Foreground="#A0A0A0" FontSize="11" Margin="6,1,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                <WrapPanel>
+                                    <Button Content="{Binding SyncAlbumsText}" Command="{Binding SyncAlbumsCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3"
+                                            ToolTip="Legt unter Alben\&lt;Albumname&gt; im Archiv einen Ordner an und kopiert die Bilder des Albums hinein. Dateien, die nicht (mehr) zum Album gehören, werden erst nach Rückfrage in den Papierkorb verschoben." />
+                                    <Button Content="Ordner öffnen" Command="{Binding OpenAlbumsFolderCommand}" Margin="0,0,0,4" MinWidth="0" Padding="10,3" />
+                                </WrapPanel>
+                                <CheckBox Content="Ordner automatisch aktualisieren" IsChecked="{Binding AutoSyncAlbums}" Margin="0,2,0,0"
+                                          ToolTip="Jede Änderung an einem Album wird sofort in seinen Ordner übernommen (Entfernen nach Rückfrage)." />
+                                <TextBlock Text="{Binding AlbumStatus}" Foreground="#808080" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Grid>
+                                <ListBox x:Name="AlbumsList" ItemsSource="{Binding Albums}" SelectedItem="{Binding SelectedAlbum}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                                         DragOver="AlbumsList_DragOver" DragLeave="AlbumsList_DragLeave" Drop="AlbumsList_Drop">
+                                    <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Background="Transparent" ToolTip="{Binding Label}" Cursor="Hand"
+                                                   ContextMenuService.IsEnabled="{Binding IsAlbum}">
+                                            <DockPanel.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Ordner erstellen / aktualisieren" Command="{Binding SyncCommand}" />
+                                                    <MenuItem Header="Ordner öffnen" Command="{Binding OpenFolderCommand}" />
+                                                    <Separator />
+                                                    <MenuItem Header="Umbenennen…" Command="{Binding RenameCommand}" />
+                                                    <MenuItem Header="Löschen…" Command="{Binding DeleteCommand}" />
+                                                </ContextMenu>
+                                            </DockPanel.ContextMenu>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="8,0,0,0" />
+                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="Mit „Neu“ ein Album anlegen, dann Bilder darauf ziehen oder per Rechtsklick hinzufügen. Strg/Umschalt-Klick markiert mehrere Bilder."
+                                           Foreground="#909090" FontSize="11.5" TextWrapping="Wrap" Margin="8" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Albums.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
+                    </Grid>
+
+                    <DockPanel Grid.Column="2">
+                        <!-- view options -->
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBlock Text="Ansicht" VerticalAlignment="Center" Margin="2,0,6,4" />
+                            <ComboBox SelectedIndex="{Binding ViewModeIndex}" Width="140" Margin="0,0,14,4">
+                                <ComboBoxItem Content="Liste" />
+                                <ComboBoxItem Content="Liste mit Bildern" />
+                                <ComboBoxItem Content="Kacheln" />
+                            </ComboBox>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,14,4"
+                                        Visibility="{Binding IsTileMode, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="&#xE71F;" FontFamily="Segoe MDL2 Assets" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#1E88E5" />
+                                <Slider Value="{Binding TileSize}" Minimum="80" Maximum="400" Width="140" VerticalAlignment="Center"
+                                        SmallChange="10" LargeChange="40" IsSnapToTickEnabled="True" TickFrequency="10"
+                                        ToolTip="Größe der Kacheln (auch Strg + Mausrad)" />
+                                <TextBlock Text="&#xE71E;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="#1E88E5" />
+                            </StackPanel>
+                            <ComboBox SelectedIndex="{Binding SortIndex}" Width="130" Margin="0,0,14,4">
+                                <ComboBoxItem Content="Neueste zuerst" />
+                                <ComboBoxItem Content="Älteste zuerst" />
+                                <ComboBoxItem Content="Beste zuerst" />
+                            </ComboBox>
+                            <CheckBox Content="Datum unter Bildern" IsChecked="{Binding ShowCaptions}" VerticalAlignment="Center" Margin="0,0,14,4"
+                                      Visibility="{Binding IsTileMode, Converter={StaticResource BoolToVis}}" />
+                            <CheckBox Content="Vorschau rechts" IsChecked="{Binding ShowPreview}" VerticalAlignment="Center" Margin="0,0,0,4" />
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding ResultText}" Foreground="#606060" FontWeight="SemiBold" FontSize="12" Margin="2,0,0,6" />
+                        <Grid>
+                            <!-- list -->
+                            <DataGrid x:Name="ListGrid" ItemsSource="{Binding Results}" AutoGenerateColumns="False" IsReadOnly="True"
+                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Extended" BorderBrush="#E0E0E0"
+                                      Background="White" RowBackground="White" AlternatingRowBackground="#FAFAFA"
+                                      ContextMenu="{StaticResource PhotoMenu}" SelectionChanged="ResultGrid_SelectionChanged"
+                                      PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                      PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown"
+                                      EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                      Visibility="{Binding IsListMode, Converter={StaticResource BoolToVis}}">
+                                <DataGrid.InputBindings>
+                                    <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" />
+                                </DataGrid.InputBindings>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Aufnahme" Binding="{Binding TakenText}" Width="118" SortMemberPath="Hit.Taken" />
+                                    <DataGridTextColumn Header="Ort" Binding="{Binding PlaceText}" Width="2*" />
+                                    <DataGridTextColumn Header="Land" Binding="{Binding Country}" Width="*" />
+                                    <DataGridTextColumn Header="Datei" Binding="{Binding RelativePath}" Width="2*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <!-- list with small pictures: only rows on screen load their picture -->
+                            <DataGrid x:Name="PictureListGrid" ItemsSource="{Binding Results}" AutoGenerateColumns="False" IsReadOnly="True"
+                                      HeadersVisibility="Column" GridLinesVisibility="None" SelectionMode="Extended" BorderBrush="#E0E0E0"
+                                      Background="White" RowBackground="White" AlternatingRowBackground="#FAFAFA" RowHeight="56"
+                                      ContextMenu="{StaticResource PhotoMenu}" SelectionChanged="ResultGrid_SelectionChanged"
+                                      PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                      PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown"
+                                      EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                      VirtualizingPanel.ScrollUnit="Pixel"
+                                      Visibility="{Binding IsListWithPicturesMode, Converter={StaticResource BoolToVis}}">
+                                <DataGrid.InputBindings>
+                                    <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenFileCommand}" />
+                                </DataGrid.InputBindings>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="VerticalContentAlignment" Value="Center" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="DataGridCell">
+                                                    <Border Background="{TemplateBinding Background}" BorderThickness="0" Padding="2,0">
+                                                        <ContentPresenter VerticalAlignment="Center" />
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="" Width="64">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Width="52" Height="52" Background="#EEEEEE" CornerRadius="3" ClipToBounds="True">
+                                                    <Grid>
+                                                        <Image Source="{Binding SmallThumbnail}" Stretch="UniformToFill" />
+                                                        <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="#E53935"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                   Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Aufnahme" Binding="{Binding TakenText}" Width="118" SortMemberPath="Hit.Taken" />
+                                    <DataGridTextColumn Header="Ort" Binding="{Binding PlaceText}" Width="2*" />
+                                    <DataGridTextColumn Header="Land" Binding="{Binding Country}" Width="*" />
+                                    <DataGridTextColumn Header="Datei" Binding="{Binding RelativePath}" Width="2*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <!-- tiles: a virtualized list of rows; only rows on screen exist and load their pictures -->
+                            <ListBox x:Name="TileList" ItemsSource="{Binding TileRows}" BorderBrush="#E0E0E0" Background="White"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page"
+                                     Visibility="{Binding IsTileMode, Converter={StaticResource BoolToVis}}"
+                                     SizeChanged="TileList_SizeChanged" PreviewKeyDown="TileList_PreviewKeyDown" PreviewMouseWheel="TileList_PreviewMouseWheel"
+                                     ContextMenu="{StaticResource PhotoMenu}"
+                                     PreviewMouseLeftButtonDown="Results_PreviewMouseLeftButtonDown" PreviewMouseMove="Results_PreviewMouseMove"
+                                     PreviewMouseLeftButtonUp="Results_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="Results_PreviewMouseRightButtonDown">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <ContentPresenter />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:TileRow}">
+                                        <ItemsControl ItemsSource="{Binding Items}" Margin="2,0">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:PhotoHitViewModel}">
+                                                    <Border Margin="4" BorderThickness="2" CornerRadius="4" Background="Transparent" Cursor="Hand"
+                                                            Width="{Binding DataContext.TileSize, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                            Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                            ToolTip="{Binding RelativePath}">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                        <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                                        <Setter Property="Background" Value="#E8F0FE" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Bottom" Text="{Binding TakenText}" FontSize="11" Foreground="#606060"
+                                                                       TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,2,2,0"
+                                                                       Visibility="{Binding DataContext.ShowCaptions, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BoolToVis}}" />
+                                                            <Border Background="#EEEEEE" CornerRadius="2" ClipToBounds="True">
+                                                                <Grid>
+                                                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                                    <TextBlock Text="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="28" Foreground="#E53935"
+                                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                               Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}" />
+                                                                </Grid>
+                                                            </Border>
+                                                        </DockPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </DockPanel>
+
+                    <Border Grid.Column="4" Style="{StaticResource Card}" Padding="10"
+                            Visibility="{Binding ShowPreview, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                <TextBlock Text="{Binding Selected.RelativePath}" FontFamily="Consolas" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock Foreground="#606060" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap">
+                                    <Run Text="{Binding Selected.TakenText, Mode=OneWay}" />
+                                    <Run Text="  ·  Zeit aus: " /><Run Text="{Binding Selected.SourceText, Mode=OneWay}" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding Selected.PlaceText}" Foreground="#606060" FontSize="11.5" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Selected.CoordinatesText}" Foreground="#909090" FontSize="11" />
+                                <TextBlock Text="{Binding Selected.QualityText}" Foreground="#606060" FontSize="11.5" Margin="0,2,0,0" />
+                                <!-- resolution, length (videos) and file size; camera and lens; exposure -->
+                                <TextBlock Text="{Binding Selected.DetailsText}" Foreground="#606060" FontSize="11.5" Margin="0,2,0,0" TextWrapping="Wrap" />
+                                <Expander Header="Alle EXIF-Daten" FontSize="11.5" Margin="0,4,0,0" Foreground="#606060"
+                                          Visibility="{Binding Selected.HasExif, Converter={StaticResource BoolToVis}}">
+                                    <TextBox Text="{Binding Selected.ExifText, Mode=OneWay}" IsReadOnly="True" TextWrapping="NoWrap" MaxHeight="220"
+                                             FontFamily="Consolas" FontSize="11" BorderThickness="0" Background="#F7F7F7" Margin="0,4,0,0"
+                                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+                                </Expander>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Content="Öffnen" Command="{Binding OpenFileCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3" />
+                                    <Button Content="Im Explorer" Command="{Binding ShowInExplorerCommand}" Margin="0,0,6,4" MinWidth="0" Padding="10,3" />
+                                    <Button Content="Karte" Command="{Binding OpenMapCommand}" Margin="0,0,0,4" MinWidth="0" Padding="10,3"
+                                            ToolTip="Position in OpenStreetMap im Browser zeigen" />
+                                </WrapPanel>
+                            </StackPanel>
+                            <Grid>
+                                <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                                       Visibility="{Binding IsPicture, Converter={StaticResource BoolToVis}}" />
+                                <controls:VideoPlayer Source="{Binding VideoPath}"
+                                                      Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding PreviewNote}" Foreground="#909090" TextWrapping="Wrap"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </Grid>
+        </TabItem>
+
+        <TabItem>
+            <TabItem.Header>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}" Foreground="#546E7A" />
+                    <TextBlock Text="Einstellungen" VerticalAlignment="Center" />
+                </StackPanel>
+            </TabItem.Header>
+            <DockPanel DataContext="{Binding Settings}">
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <TextBlock Text="AUSGEBLENDETE PERSONEN" Style="{StaticResource Heading}" />
+                            <TextBlock TextWrapping="Wrap" Foreground="#808080" FontSize="11.5">
+                                Bilder, auf denen eine angehakte Person zu sehen ist, werden nirgends gezeigt: nicht in der Suche und Vorschau
+                                im Tab Bilder ansehen, nicht bei den Gesichtern und Gruppen im Tab Personen, nicht als Vorschau im Tab Ausrichtung,
+                                und sie zählen bei Jahren, Orten und Personen nicht mit. Es zählen nur bestätigte Gesichter: Bilder, die der
+                                Person nur vorgeschlagen sind, bleiben sichtbar, bis sie bestätigt werden. Die Dateien selbst bleiben unverändert im Archiv.
+                            </TextBlock>
+                            <TextBlock Text="{Binding HiddenText}" Foreground="#505050" Margin="0,6,0,0" />
+                        </StackPanel>
+                        <Grid>
+                            <ListBox ItemsSource="{Binding Persons}" BorderBrush="#E0E0E0" HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" MaxWidth="520" HorizontalAlignment="Left" MinWidth="320">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Focusable" Value="False" />
+                                        <Setter Property="Padding" Value="6,3" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="#909090" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                            <CheckBox IsChecked="{Binding IsHidden}" VerticalContentAlignment="Center"
+                                                      ToolTip="Angehakt: Bilder mit dieser Person werden nicht gezeigt">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            </CheckBox>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock Text="Noch keine Personen. Personen werden im Tab Personen benannt." Foreground="#909090" FontSize="11.5"
+                                       TextWrapping="Wrap" Margin="8" IsHitTestVisible="False"
+                                       Visibility="{Binding HasNoPersons, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </DockPanel>
+                </Border>
+            </DockPanel>
+        </TabItem>
+    </TabControl>
 </Window>

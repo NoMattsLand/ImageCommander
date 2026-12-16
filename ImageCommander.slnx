@@ -3,4 +3,7 @@
     <Project Path="src/ImageCommander.Logic/ImageCommander.Logic.csproj" />
     <Project Path="src/ImageCommander.UI/ImageCommander.UI.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ImageCommander.Logic.Tests/ImageCommander.Logic.Tests.csproj" />
+  </Folder>
 </Solution>
