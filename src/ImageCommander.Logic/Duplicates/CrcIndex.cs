@@ -1,3 +1,4 @@
+using ImageCommander.Logic.Infrastructure;
 using System.Globalization;
 using System.IO.Hashing;
 using ImageCommander.Logic.Recognition;
@@ -59,6 +60,7 @@ public sealed class CrcIndex
         {
             using var c = Open();
             (_files, _groups) = Load(c);
+            RemoveOutsideYearFolders(c);
         }
         else
         {
@@ -165,6 +167,34 @@ public sealed class CrcIndex
         }
         foreach (var g in groups.Values) g.Files.Sort(StringComparer.OrdinalIgnoreCase);
         return (files, groups.Values.ToList());
+    }
+
+    /// <summary>Only the year folders count: entries of other folders (album folders, photo book exports; written by
+    /// older versions that scanned the whole archive) are removed, from memory and from the database. A group left
+    /// with fewer than two names is removed too.</summary>
+    private void RemoveOutsideYearFolders(SqliteConnection c)
+    {
+        var staleFiles = _files.Keys.Where(p => !ArchiveLayout.IsInYearFolder(p)).ToList();
+        var staleNames = _groups.SelectMany(g => g.Files).Where(p => !ArchiveLayout.IsInYearFolder(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (staleFiles.Count == 0 && staleNames.Count == 0) return;
+        foreach (var p in staleFiles) _files.Remove(p);
+        foreach (var g in _groups) g.Files.RemoveAll(p => !ArchiveLayout.IsInYearFolder(p));
+        _groups.RemoveAll(g => g.Files.Count < 2); // one name left is no duplicate
+        using var tx = c.BeginTransaction();
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM crc_files WHERE path = $p; DELETE FROM duplicate_files WHERE path = $p";
+            var p = cmd.Parameters.Add("$p", SqliteType.Text);
+            foreach (var path in staleFiles.Concat(staleNames))
+            {
+                p.Value = path;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        Execute(c, "DELETE FROM duplicate_files WHERE group_id IN (SELECT group_id FROM duplicate_files GROUP BY group_id HAVING COUNT(*) < 2)", tx);
+        Execute(c, "DELETE FROM duplicate_groups WHERE id NOT IN (SELECT group_id FROM duplicate_files)", tx);
+        tx.Commit();
     }
 
     public int Count { get { lock (_gate) return _files.Count; } }

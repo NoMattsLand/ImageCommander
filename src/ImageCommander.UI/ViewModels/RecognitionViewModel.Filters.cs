@@ -30,7 +30,7 @@ public sealed class ActiveFilter(int number, string kind, string label, Action r
 /// Year and album are alternatives.</summary>
 public sealed partial class RecognitionViewModel
 {
-    private enum FilterKind { Dates, Album, Place, Person, Text, Gps, Quality, Stars }
+    private enum FilterKind { Dates, Album, Place, Person, Text, Gps, Quality, Stars, Content, Area, OnThisDay }
 
     /// <summary>The active filters in the order they were chosen.</summary>
     private readonly List<FilterKind> _order = [];
@@ -59,6 +59,8 @@ public sealed partial class RecognitionViewModel
     private void ClearAllFilters(bool keepGps)
     {
         _placeText = ""; _from = null; _to = null; _place = null; _placeCountry = null; _personId = null; _withPeople = false; _albumId = null;
+        _personId2 = null; _content = null; _contentText = ""; _area = null; _onThisDay = null;
+        OnPropertyChanged(nameof(ContentText));
         if (!keepGps) _onlyWithLocation = false;
         _qualityLevel = QualityLevel.All;
         OnPropertyChanged(nameof(QualityIndex));
@@ -95,6 +97,11 @@ public sealed partial class RecognitionViewModel
 
     private long? _personId;
     private string _personName = "";
+    private long? _personId2; // "zusammen mit": pictures showing both
+    private string _personName2 = "";
+    private GeoArea? _area;
+    private string _areaLabel = "";
+    private DateTime? _onThisDay;
     private bool _withPeople; // "Mit Personen": any face, instead of one person
 
     private FilterItem? _selectedYear;
@@ -141,6 +148,45 @@ public sealed partial class RecognitionViewModel
         _ = SearchAsync();
     }
 
+    /// <summary>Shows the pictures on which both people are (from the Personen tab).</summary>
+    public void ShowPersons(long personId, string name, long otherId, string otherName)
+    {
+        ClearAllFilters(keepGps: true);
+        (_personId, _personName, _personId2, _personName2) = (personId, name, otherId, otherName);
+        SyncSelection();
+        _ = SearchAsync();
+    }
+
+    /// <summary>Shows the pictures taken in a map area (from the Karte tab); all other filters are removed.</summary>
+    public void ShowArea(GeoArea area, string label)
+    {
+        ClearAllFilters(keepGps: false);
+        _area = area;
+        _areaLabel = label;
+        SyncSelection();
+        _ = SearchAsync();
+    }
+
+    /// <summary>Shows a time span (from the Ereignisse tab); all other filters are removed.</summary>
+    public void ShowTimeSpan(DateTime from, DateTime to)
+    {
+        ClearAllFilters(keepGps: false);
+        _from = from.Date;
+        _to = to.Date;
+        OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To));
+        SyncSelection();
+        _ = SearchAsync();
+    }
+
+    /// <summary>Pictures taken on today's calendar day in earlier years.</summary>
+    public void ShowOnThisDay()
+    {
+        ClearAllFilters(keepGps: false);
+        _onThisDay = DateTime.Today;
+        SyncSelection();
+        _ = SearchAsync();
+    }
+
     /// <summary>Marks the list entries that match the current filter (none if the dates were typed by hand and match no year).</summary>
     private void SyncSelection()
     {
@@ -159,7 +205,7 @@ public sealed partial class RecognitionViewModel
 
     private PhotoQuery CurrentQuery(int limit) => new(PlaceText, From, To, OnlyWithLocation, limit, _personId,
         _main.Viewer.OldestFirst && !_main.Viewer.BestFirst, _albumId, _place, _placeCountry, _withPeople,
-        _qualityLevel, _main.Viewer.BestFirst, _minStars);
+        _qualityLevel, _main.Viewer.BestFirst, _minStars, _content, _area, _onThisDay, _personId2);
 
     // ---- order of the chosen filters ------------------------------------------------------
 
@@ -174,6 +220,9 @@ public sealed partial class RecognitionViewModel
         if (OnlyWithLocation) kinds.Add(FilterKind.Gps);
         if (_qualityLevel != QualityLevel.All) kinds.Add(FilterKind.Quality);
         if (_minStars > 0) kinds.Add(FilterKind.Stars);
+        if (_content != null) kinds.Add(FilterKind.Content);
+        if (_area != null) kinds.Add(FilterKind.Area);
+        if (_onThisDay != null) kinds.Add(FilterKind.OnThisDay);
         return kinds;
     }
 
@@ -198,7 +247,11 @@ public sealed partial class RecognitionViewModel
                 FilterKind.Dates => (IsWholeYear ? "Jahr" : "Zeitraum", DateLabel),
                 FilterKind.Album => ("Album", _albumName),
                 FilterKind.Place => ("Ort", PlaceLabel),
-                FilterKind.Person => _withPeople ? ("", "Mit Personen") : ("Person", _personName),
+                FilterKind.Person => _withPeople ? ("", "Mit Personen")
+                    : _personId2 != null ? ("Personen", $"{_personName} + {_personName2}") : ("Person", _personName),
+                FilterKind.Content => ("Inhalt", _contentLabel),
+                FilterKind.Area => ("Karte", _areaLabel),
+                FilterKind.OnThisDay => ("", $"An diesem Tag ({_onThisDay:dd.MM.}) in früheren Jahren"),
                 FilterKind.Text => ("Suche", $"„{PlaceText.Trim()}“"),
                 FilterKind.Quality => ("Qualität", QualityLabel),
                 FilterKind.Stars => ("Bewertung", $"ab {_minStars} von 10 ★"),
@@ -218,7 +271,10 @@ public sealed partial class RecognitionViewModel
             case FilterKind.Dates: _from = _to = null; OnPropertyChanged(nameof(From)); OnPropertyChanged(nameof(To)); break;
             case FilterKind.Album: _albumId = null; break;
             case FilterKind.Place: _place = _placeCountry = null; break;
-            case FilterKind.Person: _personId = null; _withPeople = false; break;
+            case FilterKind.Person: _personId = null; _personId2 = null; _withPeople = false; break;
+            case FilterKind.Content: _content = null; _contentText = ""; OnPropertyChanged(nameof(ContentText)); break;
+            case FilterKind.Area: _area = null; break;
+            case FilterKind.OnThisDay: _onThisDay = null; break;
             case FilterKind.Text: _placeText = ""; OnPropertyChanged(nameof(PlaceText)); break;
             case FilterKind.Gps: _onlyWithLocation = false; OnPropertyChanged(nameof(OnlyWithLocation)); break;
             case FilterKind.Quality: _qualityLevel = QualityLevel.All; OnPropertyChanged(nameof(QualityIndex)); break;
@@ -355,12 +411,13 @@ public sealed partial class RecognitionViewModel
             var (id, name) = (p.Id, p.Name);
             Persons.Add(new FilterItem(name, count.ToString("N0"), () =>
             {
+                _personId2 = null;
                 _personId = id;
                 _personName = name;
                 _withPeople = false;
                 SyncSelection();
                 _ = SearchAsync();
-            }, () => _personId == id));
+            }, () => _personId == id && _personId2 == null));
         }
 
         Albums.Clear();
@@ -403,8 +460,8 @@ public sealed partial class RecognitionViewModel
             RebuildRows();
             ResultText = total == 0 && QualityFilterHasNoRatings ? "Noch keine Bilder bewertet. Zuerst oben \"Bilder bewerten\"."
                 : total == 0 ? $"Keine Treffer {ScopeText}."
-                : total > hits.Count ? $"{total:N0} Treffer {ScopeText}, die {(query.BestFirst ? "besten" : query.OldestFirst ? "ältesten" : "neuesten")} {hits.Count:N0} werden angezeigt."
-                : $"{total:N0} Treffer {ScopeText}";
+                : total > hits.Count ? $"{total:N0} Treffer {ScopeText}, die {(query.Content != null ? "passendsten" : query.BestFirst ? "besten" : query.OldestFirst ? "ältesten" : "neuesten")} {hits.Count:N0} werden angezeigt."
+                : $"{total:N0} Treffer {ScopeText}" + (query.Content != null ? ", passendste zuerst" : "");
             Selected = Results.FirstOrDefault();
         }
         catch (Exception ex)

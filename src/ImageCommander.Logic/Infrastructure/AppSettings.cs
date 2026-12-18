@@ -21,6 +21,8 @@ public sealed class ViewerSettings
     public bool BestFirst { get; set; }
     public bool ShowPreview { get; set; } = true;
     public bool ShowCaptions { get; set; } = true;
+    /// <summary>Content search: 0 few, very fitting hits; 1 normal; 2 many.</summary>
+    public int ContentBreadth { get; set; } = 1;
 }
 
 public sealed class AppSettings
@@ -37,8 +39,12 @@ public sealed class AppSettings
 
 public static class AppPaths
 {
+    /// <summary>%AppData%\ImageCommander, or the folder in the environment variable IMAGECOMMANDER_DATA (for trying
+    /// the app with other settings and an other archive without touching the real ones).</summary>
     public static string DataDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ImageCommander");
+        Environment.GetEnvironmentVariable("IMAGECOMMANDER_DATA") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ImageCommander");
 
     public static string SettingsFile => Path.Combine(DataDirectory, "settings.json");
 

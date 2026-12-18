@@ -55,6 +55,35 @@ public sealed class DuplicateTests : IDisposable
     }
 
     [Fact]
+    public void Only_the_year_folders_are_searched_and_old_entries_elsewhere_are_dropped()
+    {
+        Write(@"Photos\2024\a.jpg", 7);
+        Write(@"Photos\2025\b.jpg", 7);
+        Write(@"Photos\2025\c.jpg", 9);
+        Write(@"Photos\Sonstiges\a-copy.jpg", 7);          // not a year folder
+        Write(@"Alben\Urlaub\a.jpg", 7);                    // album copy
+        Write(@"posterXXL DE Fotobücher\Buch\_1.jpg", 9);   // photo book export
+
+        // an older version had recorded copies outside the year folders
+        var old = CrcIndex.LoadUnshared(_root);
+        old.RecordDuplicate("OLD00001", 5, [@"Photos\2024\x.jpg", @"posterXXL DE Fotobücher\Buch\_2.jpg"]);
+        old.RecordDuplicate("OLD00002", 6, [@"Photos\2024\y.jpg", @"Photos\2023\y.jpg", @"Alben\Urlaub\y.jpg"]);
+        old.Set(@"Alben\Urlaub\y.jpg", 6, DateTime.UtcNow, "OLD00002");
+        old.Save();
+
+        var index = CrcIndex.LoadUnshared(_root);
+        Assert.DoesNotContain(index.Groups, g => g.Crc == "OLD00001");        // only one name was left
+        Assert.Equal([@"Photos\2023\y.jpg", @"Photos\2024\y.jpg"], index.Groups.Single(g => g.Crc == "OLD00002").Files);
+
+        var result = Scan(index);
+        Assert.All(result.Groups.SelectMany(g => g.Files), f => Assert.StartsWith(@"Photos\20", f));
+        Assert.Equal([@"Photos\2024\a.jpg", @"Photos\2025\b.jpg"], result.Groups.Single(g => g.Crc != "OLD00002").Files);
+
+        var reloaded = CrcIndex.LoadUnshared(_root);
+        Assert.DoesNotContain(reloaded.Groups.SelectMany(g => g.Files), f => !f.StartsWith(@"Photos\20"));
+    }
+
+    [Fact]
     public void Finds_files_with_the_same_content_and_stores_both_names()
     {
         Write(@"Photos\2024\IMG-20240101-WA0001.jpg", 7);

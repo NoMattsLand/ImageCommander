@@ -71,7 +71,7 @@ public sealed class FaceViewModel(FaceItem face, string root, bool ofPerson, boo
     }
 }
 
-public sealed class PeopleViewModel : ObservableObject
+public sealed partial class PeopleViewModel : ObservableObject
 {
     /// <summary>Faces per page.</summary>
     public const int PageSize = 600;
@@ -213,6 +213,7 @@ public sealed class PeopleViewModel : ObservableObject
             NameText = value is { IsPerson: true } ? value.Name : "";
             CommandManager.InvalidateRequerySuggested();
             _ = LoadFacesAsync();
+            _ = LoadProfileAsync();
         }
     }
 
@@ -381,6 +382,7 @@ public sealed class PeopleViewModel : ObservableObject
             _selectedGroup = again is { IsPerson: false } ? again : null;
             OnPropertyChanged(nameof(SelectedPerson));
             OnPropertyChanged(nameof(SelectedGroup));
+            ApplyPersonFilter();
             Current = again ?? Persons.FirstOrDefault() ?? Groups.FirstOrDefault();
             if (again == null && Current != null)
             {
@@ -467,13 +469,14 @@ public sealed class PeopleViewModel : ObservableObject
 
     /// <summary>Updates time and place first, then looks for faces in new pictures and regroups.
     /// Automatic (after a sync) only once the user has run the first, long scan.</summary>
-    public Task StartScan(bool automatic)
+    /// <param name="indexDone">Time and place were just brought up to date (Analysieren): not again.</param>
+    public Task StartScan(bool automatic, bool indexDone = false)
     {
         if (IsBusy || !FaceModels.IsAvailable(_modelDirectory)) return Task.CompletedTask;
-        return _running = ScanAsync(automatic);
+        return _running = ScanAsync(automatic, indexDone);
     }
 
-    private async Task ScanAsync(bool automatic)
+    private async Task ScanAsync(bool automatic, bool indexDone)
     {
         var root = _main.DestinationRoot;
         var db = DatabasePath;
@@ -489,7 +492,7 @@ public sealed class PeopleViewModel : ObservableObject
             {
                 if (!File.Exists(db) || await Task.Run(() => new PhotoIndex(db).FaceStatistics().ScannedPictures) == 0) return;
             }
-            else
+            else if (!indexDone)
             {
                 Status = "Aktualisiere Zeit und Ort…";
                 await _main.Recognition.RunIndexAsync(automatic: false);

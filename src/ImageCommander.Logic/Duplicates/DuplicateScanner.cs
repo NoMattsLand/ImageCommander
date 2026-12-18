@@ -40,7 +40,7 @@ public static class DuplicateScanner
         List<FileInfo> files;
         try
         {
-            files = ArchiveLayout.EnumerateFiles(index.Root)
+            files = ArchiveLayout.EnumerateYearFiles(index.Root)
                 .Where(f => MediaFiles.IsMedia(f.Name, includeVideos))
                 .ToList();
         }

@@ -26,6 +26,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public PeopleViewModel People { get; }
     public SettingsViewModel Settings { get; }
     public FolderImportViewModel FolderImport { get; }
+    public SimilarViewModel Similar { get; }
+    public ContentService Content { get; }
+    public EventsViewModel Events { get; }
+    public MapViewModel Map { get; }
 
     /// <summary>The Personen tab asks to show the Bilder ansehen tab (with a person filter set).</summary>
     public event Action? RecognitionRequested;
@@ -40,6 +44,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         _dispatcher = dispatcher;
         _settings = SettingsStore.Load();
+        Content = new ContentService(this);
 
         foreach (var known in _settings.Phones)
         {
@@ -55,6 +60,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         People = new PeopleViewModel(this, dispatcher);
         Settings = new SettingsViewModel(this);
         FolderImport = new FolderImportViewModel(this, dispatcher);
+        Similar = new SimilarViewModel(this, dispatcher);
+        Events = new EventsViewModel(this, dispatcher);
+        Map = new MapViewModel(this);
         BrowseCommand = new RelayCommand(Browse);
         OpenDestinationCommand = new RelayCommand(() => OpenFolder(DestinationRoot));
         OpenLogFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.DataDirectory));
@@ -77,12 +85,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _ = Recognition.LoadAsync();
         _ = People.LoadAsync();
         _ = Settings.RefreshAsync();
+        Similar.Reset();
+        Events.Reset();
+        Map.Reset();
     }
 
     /// <summary>A person was hidden or shown again in the settings: every tab drops or brings back their pictures.</summary>
     internal async Task HiddenPersonsChangedAsync()
     {
         await Task.WhenAll(Recognition.LoadAsync(), People.RefreshAsync(), Alignment.UpdateHiddenAsync());
+        Similar.Reset(); // its groups may show pictures of the person
     }
 
     /// <summary>Windows reported a device change; check right away instead of waiting for the next poll.</summary>
@@ -402,7 +414,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             Duplicates.StopAsync(),
             Alignment.StopAsync(),
             Recognition.StopAsync(),
-            People.StopAsync());
+            People.StopAsync(),
+            Similar.StopAsync());
     }
 
     // ---- log ------------------------------------------------------------------------------

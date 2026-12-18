@@ -41,13 +41,17 @@ public static class QualityModels
     public static string PathOf(string directory, Model model) => Path.Combine(directory, model.FileName);
 
     /// <summary>Downloads the missing models (about 335 MB) and checks their checksums.</summary>
-    public static async Task DownloadAsync(string directory, Action<string>? status = null, CancellationToken ct = default)
+    public static Task DownloadAsync(string directory, Action<string>? status = null, CancellationToken ct = default) =>
+        DownloadModelsAsync(directory, All, status, ct);
+
+    /// <summary>Downloads those of <paramref name="models"/> that are missing and checks their checksums.</summary>
+    internal static async Task DownloadModelsAsync(string directory, IReadOnlyList<Model> models, Action<string>? status, CancellationToken ct)
     {
         Directory.CreateDirectory(directory);
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ImageCommander/1.0");
 
-        foreach (var model in All)
+        foreach (var model in models)
         {
             var target = PathOf(directory, model);
             if (new FileInfo(target) is { Exists: true } existing && existing.Length == model.Size) continue;

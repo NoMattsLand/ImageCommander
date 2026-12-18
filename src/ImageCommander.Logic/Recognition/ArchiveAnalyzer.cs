@@ -10,7 +10,10 @@ namespace ImageCommander.Logic.Recognition;
 /// <param name="TimeAndPlace">Capture time, GPS position, place, resolution, rotation and EXIF data of new and changed files.</param>
 /// <param name="Rating">AI rating of pictures not rated yet (needs the rating model).</param>
 /// <param name="RereadAll">Time and place: read unchanged files again too.</param>
-public sealed record AnalysisOptions(bool TimeAndPlace, bool Rating, bool RereadAll = false, bool IncludeVideos = false);
+/// <param name="Similarity">Rating, and also rate again pictures rated before "Ähnliche Bilder" existed, so every rated
+/// picture gets the hash and CLIP embedding it compares. New ratings always store them.</param>
+public sealed record AnalysisOptions(bool TimeAndPlace, bool Rating, bool RereadAll = false, bool IncludeVideos = false,
+    bool Similarity = false);
 
 public sealed record AnalysisProgress(int FilesTotal, int FilesDone, int Read, int Rated, string? CurrentFile);
 
@@ -46,7 +49,7 @@ public static class ArchiveAnalyzer
         Action<string>? log = null,
         CancellationToken ct = default)
     {
-        bool rate = options.Rating && analyzer != null;
+        bool rate = (options.Rating || options.Similarity) && analyzer != null;
         if (!Directory.Exists(root))
             return new AnalysisResult(false, 0, 0, 0, 0, 0, 0, 0, 0, 0, $"Ordner nicht gefunden: {root}");
 
@@ -63,7 +66,7 @@ public static class ArchiveAnalyzer
         // what the index knows: stamp (size, date) and content key of every file
         var known = index.Pictures().ToDictionary(p => p.RelativePath, StringComparer.OrdinalIgnoreCase);
         var rated = new ConcurrentDictionary<(string, long), byte>(
-            (rate ? index.RatedContents(QualityModels.Version) : []).Select(k => KeyValuePair.Create(k, (byte)0)));
+            (rate ? index.RatedContents(QualityModels.Version, withSimilarity: options.Similarity) : []).Select(k => KeyValuePair.Create(k, (byte)0)));
 
         var records = new ConcurrentQueue<PhotoRecord>();
         var crcs = new ConcurrentQueue<(string, string)>();

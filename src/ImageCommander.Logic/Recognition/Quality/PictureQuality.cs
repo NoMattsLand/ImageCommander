@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using ImageCommander.Logic.Recognition.Faces;
+using ImageCommander.Logic.Recognition.Similar;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
@@ -9,7 +10,9 @@ namespace ImageCommander.Logic.Recognition.Quality;
 
 /// <param name="Aesthetic">How beautiful people find the picture, about 1 to 10 (most photos land between 4 and 6).</param>
 /// <param name="Sharpness">Detail in the sharpest parts of the picture; below <see cref="PictureQuality.BlurThreshold"/> it is blurry.</param>
-public sealed record QualityResult(float Aesthetic, float Sharpness);
+/// <param name="Embedding">CLIP embedding (512 numbers, length 1): pictures of similar content point in similar directions.</param>
+/// <param name="Hash">Difference hash (<see cref="PerceptualHash"/>): nearly equal for the same picture, rescaled or recompressed.</param>
+public sealed record QualityResult(float Aesthetic, float Sharpness, float[]? Embedding = null, ulong? Hash = null);
 
 public interface IQualityAnalyzer
 {
@@ -17,7 +20,8 @@ public interface IQualityAnalyzer
     QualityResult Analyze(byte[] fileContent);
 }
 
-/// <summary>Rates one picture: aesthetic score from CLIP + LAION, sharpness from the picture itself. Thread-safe.</summary>
+/// <summary>Rates one picture: aesthetic score from CLIP + LAION, sharpness from the picture itself. Also keeps what
+/// "Ähnliche Bilder" compares: the CLIP embedding and a difference hash. Thread-safe.</summary>
 public sealed class PictureQuality : IQualityAnalyzer, IDisposable
 {
     /// <summary>Pictures are decoded at most this large; sharpness is measured at this size.</summary>
@@ -36,7 +40,11 @@ public sealed class PictureQuality : IQualityAnalyzer, IDisposable
 
     public QualityResult Analyze(byte[] fileContent) => Analyze(BgrImage.Decode(fileContent, DecodeSize));
 
-    public QualityResult Analyze(BgrImage image) => new(_scorer.Score(image), Sharpness.Measure(image));
+    public QualityResult Analyze(BgrImage image)
+    {
+        var embedding = _scorer.Embed(image);
+        return new(_scorer.Score(embedding), Sharpness.Measure(image), embedding, PerceptualHash.Compute(image));
+    }
 
     public void Dispose() => _scorer.Dispose();
 }
@@ -111,11 +119,10 @@ public sealed class AestheticScorer : IDisposable
         _input = _session.InputMetadata.Keys.First();
     }
 
-    public float Score(BgrImage image)
-    {
-        var embedding = Embed(image);
-        return TensorPrimitives.Dot<float>(embedding, _weights) + _bias;
-    }
+    public float Score(BgrImage image) => Score(Embed(image));
+
+    /// <summary>Score of an embedding from <see cref="Embed"/>.</summary>
+    public float Score(ReadOnlySpan<float> embedding) => TensorPrimitives.Dot(embedding, _weights) + _bias;
 
     /// <summary>The picture's CLIP embedding, length 1.</summary>
     public float[] Embed(BgrImage image)
