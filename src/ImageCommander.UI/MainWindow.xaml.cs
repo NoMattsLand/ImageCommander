@@ -30,7 +30,7 @@ public partial class MainWindow : Window
                 LogList.ScrollIntoView(LogList.Items[^1]);
         };
 
-        _vm.RecognitionRequested += () => RecognitionTab.IsSelected = true;
+        _vm.RecognitionRequested += () => { RecognitionTab.IsSelected = true; ViewerSubTab.IsSelected = true; };
 
         _vm.Recognition.PropertyChanged += (_, e) =>
         {
@@ -197,6 +197,23 @@ public partial class MainWindow : Window
         SetDropTarget(null);
         if (item?.DataContext is AlbumItem album && e.Data.GetData(PhotosFormat) is List<string> paths)
             await _vm.Recognition.AddToAlbumAsync(album, paths);
+    }
+
+    /// <summary>Ähnliche Bilder: arrow keys move the big preview, space or Delete marks, Enter opens.</summary>
+    private void SimilarList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var s = _vm.Similar;
+        if (Keyboard.FocusedElement is CheckBox && e.Key == Key.Space) return; // the checkbox toggles itself
+        switch (e.Key)
+        {
+            case Key.Left or Key.Up: s.MoveCurrent(-1); break;
+            case Key.Right or Key.Down: s.MoveCurrent(1); break;
+            case Key.Space or Key.Delete: s.ToggleCurrentMark(); break;
+            case Key.Enter: s.Current?.OpenCommand.Execute(null); break;
+            default: return;
+        }
+        if (s.Current != null) SimilarList.ScrollIntoView(s.Current.Group);
+        e.Handled = true;
     }
 
     /// <summary>Arrow keys move between tiles, Enter opens the picture.</summary>

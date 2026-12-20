@@ -132,8 +132,8 @@ public sealed partial class RecognitionViewModel : ObservableObject
     {
         _main = main;
         _dispatcher = dispatcher;
-        AnalyzeCommand = new RelayCommand(() => _running = AnalyzeAsync(AnalyzeTimeAndPlace, RatingChosen, rereadAll: false, automatic: false),
-            () => !IsBusy && _main.People?.IsBusy != true && (AnalyzeTimeAndPlace || RatingChosen));
+        AnalyzeCommand = new RelayCommand(() => _running = AnalyzeAllAsync(),
+            () => !IsBusy && _main.People?.IsBusy != true && (AnalyzeTimeAndPlace || RatingChosen || SimilarityChosen || FacesChosen));
         RereadAllCommand = new RelayCommand(RereadAll,
             () => !IsBusy && _main.People?.IsBusy != true && AnalyzeTimeAndPlace);
         CancelCommand = new RelayCommand(() => _cts?.Cancel(), () => IsBusy);
@@ -149,6 +149,7 @@ public sealed partial class RecognitionViewModel : ObservableObject
         InitAlbums();
         InitFilters();
         InitQuality();
+        InitContent();
     }
 
     /// <summary>Time and place and/or rating, as chosen with the two check boxes, in one pass.</summary>
@@ -465,6 +466,8 @@ public sealed partial class RecognitionViewModel : ObservableObject
         }
         await RefreshListsAsync();
         await SearchAsync();
+        _ = UpdateOnThisDayAsync();
+        _ = RefreshSavedSearchesAsync();
         if (!_albumsCheckedOnStart && AutoSyncAlbums)
         {
             _albumsCheckedOnStart = true; // pictures may have been turned or replaced since the last run
@@ -577,6 +580,7 @@ public sealed partial class RecognitionViewModel : ObservableObject
         VideoPath = isVideo ? hit!.FullPath : null; // the embedded player starts or stops on this
         IsVideo = isVideo;
         if (hit?.Details == null && hit != null) _ = LoadDetailsAsync(hit);
+        _ = LoadPreviewPersonsAsync(hit, version);
         if (hit == null || isVideo) return;
 
         try
@@ -587,6 +591,29 @@ public sealed partial class RecognitionViewModel : ObservableObject
         catch (Exception)
         {
             if (version == _previewVersion) PreviewNote = "Keine Vorschau möglich. Doppelklick zum Öffnen.";
+        }
+    }
+
+    private string _previewPersons = "";
+    /// <summary>"Personen: Anna (7 J.), Ben" for the picture in the preview.</summary>
+    public string PreviewPersons { get => _previewPersons; private set => Set(ref _previewPersons, value); }
+
+    private async Task LoadPreviewPersonsAsync(PhotoHitViewModel? hit, int version)
+    {
+        PreviewPersons = "";
+        if (hit == null || !File.Exists(DatabasePath)) return;
+        var db = DatabasePath;
+        try
+        {
+            var persons = await Task.Run(() => new PhotoIndex(db).PersonsOn(hit.RelativePath));
+            if (version != _previewVersion || persons.Count == 0) return;
+            PreviewPersons = "Personen: " + string.Join(", ", persons.Select(p =>
+                p.Birthday is { } b && PhotoIndex.AgeOn(b, hit.Hit.Taken) is { } age && hit.Hit.Source != DateSource.FileDate
+                    ? $"{p.Name} ({age} J.)" : p.Name));
+        }
+        catch (Exception)
+        {
+            // the preview works without
         }
     }
 

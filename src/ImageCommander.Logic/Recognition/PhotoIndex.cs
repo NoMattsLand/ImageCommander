@@ -17,7 +17,8 @@ public sealed record PhotoRecord(
 public sealed record PhotoQuery(string? PlaceText = null, DateTime? From = null, DateTime? To = null,
     bool OnlyWithLocation = false, int Limit = 5000, long? PersonId = null, bool OldestFirst = false,
     long? AlbumId = null, string? Place = null, string? Country = null, bool WithPeople = false,
-    QualityLevel Quality = QualityLevel.All, bool BestFirst = false, int MinStars = 0);
+    QualityLevel Quality = QualityLevel.All, bool BestFirst = false, int MinStars = 0,
+    ContentFilter? Content = null, GeoArea? Area = null, DateTime? OnThisDay = null, long? SecondPersonId = null);
 
 public sealed record PhotoHit(
     string RelativePath,
@@ -31,7 +32,8 @@ public sealed record PhotoHit(
     string? Country,
     float? Aesthetic = null,
     float? Sharpness = null,
-    PictureDetails? Details = null);
+    PictureDetails? Details = null,
+    float? Match = null);
 
 public sealed record PlaceCount(string Place, string? Country, int Count);
 
@@ -94,6 +96,10 @@ public sealed partial class PhotoIndex
         AddColumn(c, "persons", "hidden", "INTEGER NOT NULL DEFAULT 0"); // pictures not shown in the app
         CreateAlbumTables(c);
         CreateQualityTables(c);
+        AddSimilarityColumns(c);
+        CreateSavedSearchTable(c);
+        AddProfileColumns(c);
+        CreateSavedEventTable(c);
     }
 
     /// <summary>Adds a column to an older index. The app opens the index from several places at once (and maybe from
@@ -333,6 +339,7 @@ public sealed partial class PhotoIndex
         }
         if (query.Quality != QualityLevel.All) where.Add(QualityCondition(query.Quality, cmd));
         if (query.MinStars > 0) where.Add(StarsCondition(query.MinStars, cmd));
+        ExtraConditions(query, cmd, where, skip);
         where.Add(NotHidden("photos"));
         return string.Join(" AND ", where);
     }
@@ -353,9 +360,12 @@ public sealed partial class PhotoIndex
 
         var order = $"taken {(query.OldestFirst ? "ASC" : "DESC")}, path";
         if (query.BestFirst) order = $"{QualityOrder(cmd)}, {order}";
+        // a content search lists the best matches first
+        var match = query.Content != null ? $"{ContentFunction}(sq.embedding)" : "NULL";
+        if (query.Content != null) order = $"{match} DESC, {order}";
         cmd.CommandText = $"""
             SELECT path, taken, date_source, lat, lon, place, city, region, country, sq.aesthetic, sq.sharpness,
-                   photos.size, width, height, camera, lens, exposure, duration, details, orientation, exif
+                   photos.size, width, height, camera, lens, exposure, duration, details, orientation, exif, {match}
             FROM photos LEFT JOIN quality_scans sq ON sq.crc = photos.crc AND sq.size = photos.size
             {filter} ORDER BY {order} LIMIT {Math.Max(1, query.Limit)}
             """;
@@ -385,7 +395,8 @@ public sealed partial class PhotoIndex
                         r.IsDBNull(16) ? null : r.GetString(16),
                         r.IsDBNull(17) ? null : TimeSpan.FromSeconds(r.GetDouble(17)),
                         r.IsDBNull(19) ? 1 : r.GetInt32(19),
-                        r.IsDBNull(20) ? null : r.GetString(20))));
+                        r.IsDBNull(20) ? null : r.GetString(20)),
+                    r.IsDBNull(21) ? null : r.GetFloat(21)));
             }
         }
         return (hits, total);

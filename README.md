@@ -4,6 +4,7 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 
 - **Synch** copies new pictures from Android phones into year folders (`Photos\<year>`) as soon as a phone is plugged in.
 - **Duplikate** finds identical pictures in the archive.
+- **Ähnliche Bilder** finds series of pictures taken close together that look alike (bursts, the same motif shot several times) and marks the best one.
 - **Ausrichtung** finds pictures stored sideways and turns them upright.
 - **Bilder ansehen** makes the archive searchable by place, time and person, shown as a list or as picture tiles, with preview and video playback,
   and collects pictures in **albums** that can be copied into their own folders.
@@ -11,6 +12,13 @@ Windows (WPF) app for the family photo archive (default `E:\AltPc\___bilder\Came
 - **Einstellungen** hides every picture showing chosen people.
 
 The tabs are on the left side of the window.
+
+## Navigation
+
+**Import** (phone sync and folder import) → **Analyse** (time and place, rating, similarity data and faces, ticked
+and run in one go) → **Bereinigung** (tabs Duplikate finden, Ähnliche Bilder, Ausrichtung korrigieren) →
+**Gesichter und Personen** (naming the faces found) → **Bilder ansehen** (tabs Bilder ansehen, Ereignisse, Karte) →
+**Einstellungen**.
 
 ## Synch
 
@@ -35,10 +43,68 @@ How copies stay safe:
 
 ## Duplikate
 
-**Duplikate suchen** computes the CRC32 of every picture and groups files with the same CRC and size.
+**Duplikate suchen** computes the CRC32 of every picture in the year folders (`Photos\<year>`, nothing else: not
+`Alben`, not photo book exports or other folders) and groups files with the same CRC and size. Entries of other
+folders left by older versions are removed when the archive is opened.
 CRCs are cached and only recomputed for new or changed files. Every name of a duplicate group is kept, even after
 you delete a copy, so the sync does not bring the deleted copy back. Nothing is deleted automatically;
 **Zeigen** opens the file in Explorer.
+
+## Ähnliche Bilder
+
+Compares capture time, place and content. The content comes from the rating (Analyse → **Bewertung**, needs the
+rating model), which stores two things per picture next to its score:
+
+- a **difference hash** (64 bits from a 9×8 grey version): nearly equal for the same picture, also scaled down or
+  recompressed (WhatsApp), and for burst shots;
+- the **CLIP embedding** (512 numbers, stored as 16-bit floats, 1 KB per picture): similar for the same scene framed
+  differently.
+
+**Ähnliche suchen** compares every picture with those taken up to **Zeitabstand** later (1 min – 1 day, default 5 min)
+and links them if the hashes differ in few bits or the embeddings are close enough (**Ähnlichkeit**: Streng ≤ 6 bits /
+cosine ≥ 0.95, Normal ≤ 10 / 0.92, Locker ≤ 14 / 0.85). Linked pictures form a series. Pictures with GPS positions more
+than 1 km apart are never linked; pictures dated only by their file date are left out (that date is often the copy
+time); copies of one content count once (those are **Duplikate**). The best picture of a series (sharp first, then the
+highest rating, then the largest) is marked green.
+
+- **Nur bestes behalten** marks the other pictures of a series, **Überall nur bestes behalten** does that for all
+  series; marked pictures go to the recycle bin only after **Markierte löschen** and a question. A series always keeps
+  one picture.
+- A click on a picture shows it big on the right (with Löschen, Öffnen, Im Explorer, Ähnliche im Archiv); arrow keys
+  go to the next picture, space marks it, a double click opens it.
+- **Ähnliche im Archiv** on any picture shows the 60 pictures of the whole archive that look most like it, with their
+  similarity. With **zeitnahe bevorzugen**, pictures from around the same time move up.
+- Pictures rated before this existed have no hash and embedding yet. Analyse → **Ähnlichkeit ergänzen** rates them
+  once more (about as long as the first rating); the tab shows how many can be compared. The automatic analysis after
+  a sync does not do this, but every newly rated picture gets both.
+
+- **Aufräumen…** looks for pictures that are rarely worth keeping: screenshots, documents and receipts, memes and
+  sayings, accidental shots (pocket, floor) and blurry pictures. It needs the rating (embeddings) and the content text
+  model. Results show as groups; **Alle markieren** and **Markierte löschen** (recycle bin, after a question) as above.
+  Check before deleting: a photo of a screen counts as a screenshot.
+
+## Ereignisse
+
+**Ereignisse suchen** splits the timeline into **Reisen** (pictures more than 40 km from home, without a pause of more
+than a day and a half; home is where most GPS pictures were taken; pictures without GPS count with the nearest GPS
+picture within 12 hours) and **Anlässe** (at least 15 pictures with a time, at most two hours apart: parties,
+outings). Each shows its dates and cover pictures; **Zeigen** opens the days in Bilder ansehen. **Speichern…** keeps
+the event as an album under a name (date and place are suggested, e.g. "2024-08-10 bis 14.08. Palma, Alcúdia
+(España)"), optionally also as a folder of copies. A saved event shows its name on later searches and has
+**Album zeigen**, **Umbenennen…** (album and folder) and **Als Ordner**. Stored in `_photo-index.db` (`saved_events`).
+
+## Karte
+
+All pictures with a GPS position on an OpenStreetMap map, as circles that merge when zoomed out. Drag to move, mouse
+wheel to zoom, double click zooms in. A click on a circle shows its pictures in Bilder ansehen; **Bilder im
+Ausschnitt zeigen** shows everything in the visible part. The map tiles are loaded from openstreetmap.org (only the
+map, no pictures leave the PC) and cached in `%AppData%\ImageCommander\tiles` for 30 days. The circles are fixed to the
+map, so they stay the same while moving it and only change when zooming.
+
+**Zeitleiste** shows the trips from Ereignisse as a route: home, the places of each trip in order, home again, with
+arrows on every leg. ▶ plays it: a little car (a plane on legs over 700 km) drives the route, the driven part turns
+orange, and the panel shows date, place and its best picture (a click shows the pictures of that place). The slider
+picks any point; ◀ ▶ jump between places; the list picks all trips of a year, all trips, or one trip.
 
 ## Ausrichtung
 
@@ -77,6 +143,18 @@ Each entry shows the picture as stored and as it will look. **Ausrichtung korrig
 - **Preview**: pictures are shown upright (EXIF orientation); videos play in place with an embedded VLC
   (play/pause, seek, mute). **Karte** opens the position in OpenStreetMap.
 - **Several pictures**: Ctrl-click adds or removes a picture, Shift-click marks a range (in all three views).
+- **Inhalt** searches by what is in the picture ("Hund am Strand", "Schnee", "Geburtstagstorte"), in German or
+  English. It uses the CLIP text model (about 65 MB, downloaded once when first used, checked by SHA-256) against the
+  CLIP embeddings the rating stored, so only rated pictures are found. Results come best match first and combine
+  with every other filter; **Treffer** sets how loose a match may be (wenige, genaue / normal / viele, auch ungefähre).
+  German words are translated with a small built-in word list; for unusual words English works best.
+- **Ähnliche zeigen** (right click on one or more marked pictures) shows the pictures that look most like them.
+- **Beste Auswahl…** picks the best N pictures of the current search (rating, sharp, no near-copies, spread over the
+  days) and saves them as an album, e.g. for a photo book or "best of 2025".
+- **Gespeicherte Suchen** stores the current search with all filters under a name (smart album): the list updates
+  itself as new pictures arrive. Stored in `_photo-index.db` (`saved_searches`).
+- **An diesem Tag** (shown when there are any) lists pictures taken on today's date in earlier years.
+- **Preview**: named people on the picture, with their age then if their birthday is set (Personen).
 
 ### Alben
 
@@ -106,7 +184,7 @@ Everything runs on this PC; no picture leaves it.
 - **Modelle laden** downloads two face models once (about 37 MB, from the
   [OpenCV model zoo](https://github.com/opencv/opencv_zoo), Apache 2.0, checked by SHA-256):
   YuNet finds faces and their eyes, nose and mouth; SFace turns each face into a fingerprint of 128 numbers.
-- **Gesichter suchen** first updates time and place (as **Fotos analysieren**), then looks for faces in every picture
+- **Gesichter** (a checkbox in Analyse, run by **Analysieren** after time and place) looks for faces in every picture
   not scanned yet, and puts similar faces into groups. Pictures are known by their content (CRC32 and size), so
   renamed, moved or copied pictures are not scanned again. The first run takes roughly 15–30 minutes for 50,000
   pictures; later runs, and the run after every sync, only scan new pictures. Pictures Windows cannot decode
@@ -125,6 +203,11 @@ Everything runs on this PC; no picture leaves it.
   and keeps it from being suggested for that person again; **Ignorieren** hides the selected faces (strangers, misdetections). For a person, click faces (Ctrl or Shift
   for several) to act on just those.
 - **Fotos zeigen** opens the person's pictures in Bilder ansehen, where the person combines with place and time.
+- **Name filtern** above the person list shows only names containing the text (case and accents ignored); Enter
+  selects the first, Esc clears it.
+- **Geburtstag**: with a birthday set, the timeline and the preview in Bilder ansehen show the age on the picture.
+- **Oft zusammen mit** lists the people most often on the same pictures; a click shows the pictures with both.
+- **Zeitleiste**: one face per year (confirmed faces first, the clearest one), click to open the picture.
 
 ## Einstellungen
 
@@ -145,8 +228,9 @@ Duplikate shows only file names and is not affected.
 | `ledgers\<serial>.txt` | `%AppData%\ImageCommander\` | files already imported per phone |
 | `logs\<date>.log` | `%AppData%\ImageCommander\` | daily activity log |
 | `geonames\` | `%AppData%\ImageCommander\` | downloaded GeoNames place data |
-| `models\` | `%AppData%\ImageCommander\` | downloaded face models (YuNet, SFace) |
-| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; hidden people; albums; CRC per file (`crc_files`) and duplicate groups (`duplicate_groups`, `duplicate_files`) |
+| `models\` | `%AppData%\ImageCommander\` | downloaded models (faces: YuNet, SFace; rating; CLIP text model with its vocabulary for the content search) |
+| `tiles\` | `%AppData%\ImageCommander\` | cached OpenStreetMap map tiles (Karte) |
+| `_photo-index.db` | archive root | SQLite: capture time, GPS and place per file; faces (fingerprint, 96 px thumbnail) and names per picture content; rating, difference hash and CLIP embedding per picture content (`quality_scans`); hidden people and birthdays (`persons`); albums; saved searches (`saved_searches`); CRC per file (`crc_files`) and duplicate groups (`duplicate_groups`, `duplicate_files`) |
 | `Alben\<album>\` | archive root | copies of the album pictures (only after **Ordner aktualisieren** or with automatic update) |
 
 ## Structure
@@ -177,6 +261,21 @@ src/
       PhotoIndexer.cs              brings the index up to date with the archive
       PhotoIndex.Faces.cs          faces, groups and people in _photo-index.db
       PhotoIndex.Albums.cs         albums and their pictures in _photo-index.db
+      PhotoIndex.Content.cs        content filter (clipsim), map area, on this day, two people; timeline data
+      PhotoIndex.SavedSearches.cs  saved searches
+      PhotoIndex.Profile.cs        birthdays, often together, face timeline, people on a picture
+      Content/
+        ContentModels.cs           CLIP text model, vocabulary and merges download
+        ClipTokenizer.cs           CLIP byte-pair tokenizer
+        ClipTextEncoder.cs         text → CLIP embedding (query is translated, put in prompts, averaged)
+        SearchTranslation.cs       German → English search words
+        JunkFinder.cs              screenshots, documents, memes, accidental and blurry pictures (zero-shot)
+      Events/
+        EventFinder.cs             trips (away from home) and occasions (busy hours); name suggestion
+        TripRoute.cs               trips as a route of places for the map timeline
+      PhotoIndex.SavedEvents.cs    saved events (event → album)
+      Similar/
+        BestSelection.cs           best N pictures: rating, sharpness, no near-copies, spread over days
       Faces/
         FaceModels.cs              model download and check
         BgrImage.cs                picture decoding (WIC), orientation, scaling
@@ -192,13 +291,20 @@ src/
       AppSettings.cs               settings, AppData paths, file log
       ArchiveLayout.cs             archive folders (Photos\<year>, Alben); scans look only in Photos
   ImageCommander.UI/               WPF app (MVVM without framework)
-    MainWindow.xaml                left tab navigation with Synch, Duplikate, Ausrichtung, Bilder ansehen, Personen, Einstellungen
+    MainWindow.xaml                left navigation: Import, Analyse, Bereinigung (Duplikate finden, Ähnliche Bilder, Ausrichtung korrigieren), Gesichter und Personen, Bilder ansehen (Bilder ansehen, Ereignisse, Karte), Einstellungen
     ViewModels/
       MainViewModel.cs             settings, device events, sync sessions, log
       PhoneViewModel.cs            one phone card in Synch
       DuplicatesViewModel.cs       Duplikate tab
       RecognitionViewModel.cs      Bilder ansehen tab: analysis, search, lists, view options, tiles, preview, marking
       RecognitionViewModel.Albums.cs  albums in Bilder ansehen: list, filter, adding, folders
+      RecognitionViewModel.Content.cs  content search, more like these, best of, on this day
+      RecognitionViewModel.SavedSearches.cs  saved searches (menu, JSON state)
+      ContentService.cs            loads (and downloads) the CLIP text model once
+      EventsViewModel.cs           Ereignisse tab
+      MapViewModel.cs              Karte tab
+      MapViewModel.Timeline.cs     Zeitleiste: route choice, slider, playing
+      PeopleViewModel.Profile.cs   birthday, often together, timeline
       TextPrompt.cs                small dialog asking for a name
       ThumbnailLoader.cs           background picture decoding with memory cache
       PeopleViewModel.cs           Personen tab: face search, groups, naming
@@ -206,6 +312,7 @@ src/
       Mvvm.cs                      ObservableObject, RelayCommand
     Controls/
       VideoPlayer.xaml             embedded VLC player
+      MapView.cs                   OpenStreetMap tile map with picture circles
 tests/
   ImageCommander.Logic.Tests/      xUnit tests for the logic (simulated phone, generated EXIF files)
 ```
@@ -222,14 +329,14 @@ Recognition was planned in three steps, all running locally (no cloud, the photo
 
 1. ~~Time and place~~ (done: Bilder ansehen tab)
 2. ~~People~~ (done: Personen tab)
-3. **Content search** (optional): search by what is in the picture ("beach", "dog", "snow") with a local CLIP model.
+3. ~~Content search~~ (done: **Inhalt** in Bilder ansehen, with the local CLIP text model)
 
 Smaller open points:
 
 - State names come in English from GeoNames ("Lower Saxony"); could be translated via GeoNames' alternate names.
 - The Synch tab is in English, Duplikate and Bilder ansehen in German; pick one language.
 - Search results show at most 5,000 hits; videos have no picture in the tiles yet (only a video sign).
-- The duplicate list has no delete action yet (only **Zeigen** in Explorer).
+- Content search translates German with a word list; words not in it go to CLIP unchanged.
 
 <img width="1783" height="1136" alt="grafik" src="https://github.com/user-attachments/assets/e8f273a0-9964-4ae0-bdcb-448c1c7d43f1" />
 
@@ -252,3 +359,6 @@ dotnet test ImageCommander.slnx
 
 Only one instance of the app runs at a time. While it is running its `bin` folder is locked; build to another
 folder then, e.g. `dotnet build src/ImageCommander.UI/ImageCommander.UI.csproj -o E:\temp\ImageCommander`.
+
+To try the app without touching your real settings, set `IMAGECOMMANDER_DATA` to another folder before starting it;
+settings, logs, models and map tiles then go there.

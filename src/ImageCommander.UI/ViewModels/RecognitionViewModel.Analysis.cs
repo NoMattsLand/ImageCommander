@@ -26,7 +26,40 @@ public sealed partial class RecognitionViewModel
         set { if (Set(ref _analyzeRating, value)) CommandManager.InvalidateRequerySuggested(); }
     }
 
+    private bool _analyzeSimilarity;
+    /// <summary>Also rate again pictures rated before "Ähnliche Bilder" existed, so they get its hash and embedding.</summary>
+    public bool AnalyzeSimilarity
+    {
+        get => _analyzeSimilarity;
+        set { if (Set(ref _analyzeSimilarity, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+
+    private bool _analyzeFaces = true;
+    /// <summary>Also look for faces in new pictures and group them (only once the face models are downloaded).</summary>
+    public bool AnalyzeFaces
+    {
+        get => _analyzeFaces;
+        set { if (Set(ref _analyzeFaces, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
+
+    private bool FacesChosen => AnalyzeFaces && _main.People?.IsModelAvailable == true;
+
+    /// <summary>"Analysieren": what is ticked, in one go; faces last (they need time and place).</summary>
+    private async Task AnalyzeAllAsync()
+    {
+        bool rating = RatingChosen || SimilarityChosen;
+        bool faces = FacesChosen;
+        if (AnalyzeTimeAndPlace || rating)
+        {
+            await AnalyzeAsync(AnalyzeTimeAndPlace, rating, rereadAll: false, automatic: false, similarity: SimilarityChosen);
+            if (Status.StartsWith("Abgebrochen", StringComparison.Ordinal) || Status.StartsWith("Fehler", StringComparison.Ordinal)) return;
+        }
+        if (faces) await _main.People.StartScan(automatic: false, indexDone: AnalyzeTimeAndPlace);
+    }
+
     private bool RatingChosen => AnalyzeRating && IsQualityModelAvailable;
+
+    private bool SimilarityChosen => AnalyzeSimilarity && IsQualityModelAvailable;
 
     /// <summary>After a sync: time and place of the new pictures, and their rating once the user rated before,
     /// in one pass. Nothing if the first, long analysis has not been started by the user yet.</summary>
@@ -46,15 +79,16 @@ public sealed partial class RecognitionViewModel
                 "Gesichter, Namen, Alben und Bewertungen bleiben erhalten. Für neue Bilder genügt „Analysieren“.",
                 "Alles neu einlesen", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return;
-        _running = AnalyzeAsync(true, RatingChosen, rereadAll: true, automatic: false);
+        _running = AnalyzeAsync(true, RatingChosen || SimilarityChosen, rereadAll: true, automatic: false, similarity: SimilarityChosen);
     }
 
-    private async Task AnalyzeAsync(bool timeAndPlace, bool rating, bool rereadAll, bool automatic)
+    /// <param name="similarity">Rate again pictures rated without the similarity data (needs <paramref name="rating"/>).</param>
+    private async Task AnalyzeAsync(bool timeAndPlace, bool rating, bool rereadAll, bool automatic, bool similarity = false)
     {
         if (IsBusy || (!timeAndPlace && !rating)) return;
         var root = _main.DestinationRoot;
         var db = DatabasePath;
-        var options = new AnalysisOptions(timeAndPlace, rating, rereadAll, _main.IncludeVideos);
+        var options = new AnalysisOptions(timeAndPlace, rating, rereadAll, _main.IncludeVideos, Similarity: rating && similarity);
         using var cts = new CancellationTokenSource();
         _cts = cts;
         IsBusy = true;
@@ -107,6 +141,7 @@ public sealed partial class RecognitionViewModel
 
         await RefreshListsAsync();
         await SearchAsync();
+        if (rating) await _main.Similar.RefreshStatsAsync();
     }
 
     private void ShowAnalysisProgress(AnalysisProgress p, bool timeAndPlace, bool rating)

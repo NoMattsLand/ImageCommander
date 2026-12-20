@@ -1,4 +1,5 @@
 using ImageCommander.Logic.Recognition.Quality;
+using ImageCommander.Logic.Recognition.Similar;
 using Microsoft.Data.Sqlite;
 
 namespace ImageCommander.Logic.Recognition;
@@ -39,13 +40,22 @@ public sealed partial class PhotoIndex
         CREATE INDEX IF NOT EXISTS ix_quality_aesthetic ON quality_scans(aesthetic);
         """);
 
-    /// <summary>Picture contents already rated with <paramref name="model"/>.</summary>
-    public HashSet<(string Crc, long Size)> RatedContents(string model)
+    /// <summary>For "Ähnliche Bilder", stored by the same rating pass (null in ratings from before).</summary>
+    private static void AddSimilarityColumns(SqliteConnection c)
+    {
+        AddColumn(c, "quality_scans", "dhash", "INTEGER");
+        AddColumn(c, "quality_scans", "embedding", "BLOB");
+    }
+
+    /// <summary>Picture contents already rated with <paramref name="model"/>. With <paramref name="withSimilarity"/>,
+    /// ratings from before "Ähnliche Bilder" (no hash and embedding stored) do not count, so they are rated again.</summary>
+    public HashSet<(string Crc, long Size)> RatedContents(string model, bool withSimilarity = false)
     {
         var set = new HashSet<(string, long)>();
         using var c = Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT crc, size FROM quality_scans WHERE model = $model";
+        cmd.CommandText = "SELECT crc, size FROM quality_scans WHERE model = $model"
+            + (withSimilarity ? " AND (aesthetic IS NULL OR embedding IS NOT NULL)" : "");
         cmd.Parameters.AddWithValue("$model", model);
         using var r = cmd.ExecuteReader();
         while (r.Read()) set.Add((r.GetString(0), r.GetInt64(1)));
@@ -60,13 +70,17 @@ public sealed partial class PhotoIndex
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            INSERT INTO quality_scans (crc, size, aesthetic, sharpness, model) VALUES ($crc, $size, $aesthetic, $sharpness, $model)
-            ON CONFLICT(crc, size) DO UPDATE SET aesthetic = excluded.aesthetic, sharpness = excluded.sharpness, model = excluded.model
+            INSERT INTO quality_scans (crc, size, aesthetic, sharpness, model, dhash, embedding)
+            VALUES ($crc, $size, $aesthetic, $sharpness, $model, $dhash, $embedding)
+            ON CONFLICT(crc, size) DO UPDATE SET aesthetic = excluded.aesthetic, sharpness = excluded.sharpness, model = excluded.model,
+                dhash = excluded.dhash, embedding = excluded.embedding
             """;
         var crc = AddParameter(cmd, "$crc");
         var size = AddParameter(cmd, "$size");
         var aesthetic = AddParameter(cmd, "$aesthetic");
         var sharpness = AddParameter(cmd, "$sharpness");
+        var dhash = AddParameter(cmd, "$dhash");
+        var embedding = AddParameter(cmd, "$embedding");
         cmd.Parameters.AddWithValue("$model", model);
         foreach (var scan in scans)
         {
@@ -74,6 +88,8 @@ public sealed partial class PhotoIndex
             size.Value = scan.Size;
             aesthetic.Value = (object?)scan.Result?.Aesthetic ?? DBNull.Value;
             sharpness.Value = (object?)scan.Result?.Sharpness ?? DBNull.Value;
+            dhash.Value = scan.Result?.Hash is { } h ? unchecked((long)h) : DBNull.Value;
+            embedding.Value = scan.Result?.Embedding is { } e ? EmbeddingCodec.ToBytes(e) : DBNull.Value;
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
